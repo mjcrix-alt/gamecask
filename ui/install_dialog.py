@@ -193,6 +193,14 @@ class InstallRepackDialog(Adw.Dialog):
         mode_b_row.set_activatable_widget(self.mode_b_check)
         mode_group.add(mode_b_row)
 
+        self.ram_limit_switch = Adw.SwitchRow()
+        self.ram_limit_switch.set_title("Enable FitGirl 2 GB RAM & Thread Limiter")
+        self.ram_limit_switch.set_subtitle(
+            "Automatically patches CLS.ini/arc.ini & uses safe Wine sync during unpack so srep/xtool never freeze at 5%"
+        )
+        self.ram_limit_switch.set_active(settings.limit_installer_ram)
+        mode_group.add(self.ram_limit_switch)
+
         # 3. Steam, Keep-Alive Wrapper, Artwork & Back Paddles
         steam_group = Adw.PreferencesGroup()
         steam_group.set_title("Steam & Controller Automation")
@@ -528,8 +536,15 @@ class InstallRepackDialog(Adw.Dialog):
         if not self._repack_dir or not self._setup_exe or self._running:
             return
 
+        # When the 2 GB Safe Unpacker Mode is enabled, CLS.ini is capped to <=1 GiB buffers,
+        # so only warn when available RAM is critically low (< 2 GiB); otherwise warn below 4 GiB.
+        warn_threshold = (
+            2 * 1024**3
+            if self.ram_limit_switch.get_active()
+            else RECOMMENDED_FREE_MEMORY_BYTES
+        )
         mem_avail, swap_used = read_memory_status()
-        if 0 < mem_avail < RECOMMENDED_FREE_MEMORY_BYTES:
+        if 0 < mem_avail < warn_threshold:
             alert = Adw.AlertDialog.new(
                 "Low Free Memory",
                 f"Only {format_byte_size(mem_avail)} of RAM is free "
@@ -572,6 +587,7 @@ class InstallRepackDialog(Adw.Dialog):
             launch_policy=policy,
             download_artwork=self.artwork_row.get_active(),
             configure_controller=self.paddles_row.get_active(),
+            limit_installer_ram=self.ram_limit_switch.get_active(),
         )
 
         self._running = True

@@ -294,6 +294,92 @@ def scan_game_executables(
     return best, candidates
 
 
+def patch_fitgirl_cls_and_arc_ini(temp_dir: Path) -> list[Path]:
+    """Apply FitGirl's 2 GB RAM limiter & thread-cap settings to extracted `CLS.ini` / `arc.ini`
+    files inside an Inno Setup `is-*.tmp` directory.
+
+    Why this is critical for silent (`/VERYSILENT`) installs under Wine:
+      - FitGirl's "Limit installer to 2 GB of RAM" checkbox is a custom Pascal `TNewCheckBox`
+        that `/VERYSILENT` always leaves unchecked.
+      - Unchecked `CLS.ini` uses `Memory=60%-2048m` (~6.5 GiB on 14-16 GiB PCs) and
+        `MaxMemoryUsage=75%-10m` (~10.5 GiB). Inside 32-bit `setup.tmp`, `unarc.dll` / `CLS-*.dll`
+        fails 32-bit contiguous `VirtualAlloc` (`ENOMEM`) and `CLS-srep_x64.exe` crashes mid-stream
+        (around ~1.87 GiB / 5%), leaving `cls-magic2_x64.exe` and `xtool.exe` hung on broken pipes.
+      - Rewriting `CLS.ini` and `arc.ini` right as `setup.tmp` extracts them into `Temp/is-*.tmp/`
+        keeps every subcompressor within safe 32-bit/64-bit memory & thread bounds.
+    """
+    patched_files: list[Path] = []
+    if not temp_dir.is_dir():
+        return patched_files
+
+    for entry in temp_dir.iterdir():
+        if not entry.is_file():
+            continue
+        low_name = entry.name.lower()
+        if low_name == "cls.ini":
+            try:
+                raw = entry.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            updated = re.sub(r"(?im)^Memory\s*=\s*\d+%.*$", "Memory=512m", raw)
+            updated = re.sub(r"(?im)^MaxMemoryUsage\s*=\s*\d+%.*$", "MaxMemoryUsage=1024m", updated)
+            updated = re.sub(r"(?im)^ldmfMaxMemoryUsage\s*=\s*1024m\s*$", "ldmfMaxMemoryUsage=512m", updated)
+            updated = re.sub(r"(?im)^MaxThreadsUsage\s*=\s*100%\s*$", "MaxThreadsUsage=50%", updated)
+            if updated != raw:
+                try:
+                    entry.write_text(updated, encoding="utf-8")
+                    patched_files.append(entry)
+                except OSError:
+                    pass
+        elif low_name == "arc.ini":
+            try:
+                raw = entry.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            updated = re.sub(r":t100p\b", ":t50p", raw, flags=re.IGNORECASE)
+            updated = re.sub(r"-t100p\b", "-t50p", updated, flags=re.IGNORECASE)
+            if updated != raw:
+                try:
+                    entry.write_text(updated, encoding="utf-8")
+                    patched_files.append(entry)
+                except OSError:
+                    pass
+
+    return patched_files
+
+
+class _FitGirlClsPatcher:
+    """High-frequency watcher that patches `Temp/is-*.tmp/CLS.ini` & `arc.ini` as soon as
+    `setup.tmp` extracts them, before `ISDone.dll` launches `cls-*` / `srep` / `xtool`.
+    """
+
+    def __init__(self, bottle_path: Path) -> None:
+        self.bottle_path = bottle_path
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._patched: set[Path] = set()
+
+    def start(self) -> None:
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=2.0)
+
+    def _loop(self) -> None:
+        users_dir = self.bottle_path / "drive_c" / "users"
+        while not self._stop.is_set():
+            if users_dir.is_dir():
+                for tmp_sub in users_dir.glob("*/Temp/is-*.tmp"):
+                    for p in patch_fitgirl_cls_and_arc_ini(tmp_sub):
+                        self._patched.add(p)
+            # Poll every 50ms during startup, slowing slightly once already patched
+            self._stop.wait(0.25 if self._patched else 0.05)
+
+
 class _PulseAudioMuter:
     """Background watcher that mutes any PipeWire/PulseAudio sink-inputs belonging to Wine
     installer processes (`setup.exe`, `setup.tmp`, `.tmp`) during Mode A installation.
@@ -445,6 +531,7 @@ class RepackInstaller:
                 estimated_bytes=estimated_bytes,
                 baseline_bottle_bytes=baseline_bottle_bytes,
                 block_quicksfv=block_quicksfv,
+                limit_installer_ram=request.limit_installer_ram,
                 on_progress=on_progress,
             )
         else:
@@ -456,6 +543,7 @@ class RepackInstaller:
                 virtual_desktop_res=virtual_desktop_res,
                 estimated_bytes=estimated_bytes,
                 baseline_bottle_bytes=baseline_bottle_bytes,
+                limit_installer_ram=request.limit_installer_ram,
                 on_progress=on_progress,
             )
 
@@ -470,6 +558,17 @@ class RepackInstaller:
     # Mode A: Headless / Silent Install
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _build_cpu_topology_env() -> dict[str, str]:
+        """Cap visible logical CPUs to at most 8 during Inno Setup / FreeArc unpacking
+        so `xtool` and `cls-*` don't hit 16-32 thread pipe contention under Wine.
+        """
+        cpu_count = os.cpu_count() or 4
+        if cpu_count > 8:
+            cores = ",".join(str(i) for i in range(8))
+            return {"WINE_CPU_TOPOLOGY": f"8:{cores}"}
+        return {}
+
     def _execute_headless_mode(
         self,
         *,
@@ -481,13 +580,15 @@ class RepackInstaller:
         estimated_bytes: int,
         baseline_bottle_bytes: int,
         block_quicksfv: bool,
+        limit_installer_ram: bool,
         on_progress: Callable[[InstallProgress], None] | None,
     ) -> None:
         xvfb_bin = shutil.which("xvfb-run")
         use_temp_vdesktop_fallback = xvfb_bin is None
 
-        # Ensure any previous wineserver stops before registry audio mute is applied
+        # Ensure any previous wineserver stops before switching sync/audio registry settings
         self.bottles.stop_bottle_wineserver(bottle_name, bottle_path)
+        self.bottles.set_installer_safe_sync_mode(bottle_name, True)
 
         rollback_guards = self.bottles.apply_headless_installer_guards(
             bottle_name,
@@ -500,6 +601,9 @@ class RepackInstaller:
 
         muter = _PulseAudioMuter()
         muter.start()
+        cls_patcher = _FitGirlClsPatcher(bottle_path) if limit_installer_ram else None
+        if cls_patcher:
+            cls_patcher.start()
 
         try:
             inno_flags = self.build_headless_inno_flags(windows_dir)
@@ -508,7 +612,11 @@ class RepackInstaller:
             quoted_inno_flags = [shlex.quote(flag) for flag in inno_flags]
             silent_env = {
                 "WINEDEBUG": "-all",
+                "WINEFSYNC": "0",
+                "WINEESYNC": "0",
+                "STAGING_SHARED_MEMORY": "0",
                 "PULSE_SINK": "fitgirl_null_muted_sink",
+                **self._build_cpu_topology_env(),
             }
             cli_cmd = self.bottles.build_cli_command(
                 ["run", "-b", bottle_name, "-e", str(setup_exe), "--", *quoted_inno_flags],
@@ -530,10 +638,10 @@ class RepackInstaller:
                     "-screen 0 1280x720x24 -nolisten tcp",
                     *cli_cmd,
                 ]
-                mode_note = "Headless Xvfb + muted Wine audio"
+                mode_note = "Headless Xvfb + 2GB-safe unpacker"
             else:
                 full_cmd = cli_cmd
-                mode_note = "Silent Inno Setup + muted Wine audio (install `xorg-x11-server-Xvfb` for Xvfb display isolation)"
+                mode_note = "Silent Inno Setup + 2GB-safe unpacker"
 
             self._run_and_monitor_unpack(
                 cmd=full_cmd,
@@ -548,11 +656,14 @@ class RepackInstaller:
                 on_progress=on_progress,
             )
         finally:
+            if cls_patcher:
+                cls_patcher.stop()
             muter.stop()
             self.bottles.stop_bottle_wineserver(bottle_name, bottle_path)
             self.bottles.remove_headless_installer_guards(bottle_name, rollback_guards)
             if use_temp_vdesktop_fallback:
                 self.bottles.set_virtual_desktop(bottle_name, False)
+            self.bottles.set_installer_safe_sync_mode(bottle_name, False)
 
     # ------------------------------------------------------------------
     # Mode B: Manual Install (1280x720 Virtual Desktop)
@@ -568,9 +679,11 @@ class RepackInstaller:
         virtual_desktop_res: str,
         estimated_bytes: int,
         baseline_bottle_bytes: int,
+        limit_installer_ram: bool,
         on_progress: Callable[[InstallProgress], None] | None,
     ) -> None:
         self.bottles.stop_bottle_wineserver(bottle_name, bottle_path)
+        self.bottles.set_installer_safe_sync_mode(bottle_name, True)
         self.bottles.set_virtual_desktop(bottle_name, True, virtual_desktop_res)
         # Still block bundled redist installers so they cannot corrupt Bottles' clean dependencies!
         rollback_guards = self.bottles.apply_headless_installer_guards(
@@ -579,14 +692,26 @@ class RepackInstaller:
             block_redists=True,
             block_quicksfv=False,
         )
+        cls_patcher = _FitGirlClsPatcher(bottle_path) if limit_installer_ram else None
+        if cls_patcher:
+            cls_patcher.start()
         try:
+            manual_env = {
+                "WINEFSYNC": "0",
+                "WINEESYNC": "0",
+                "STAGING_SHARED_MEMORY": "0",
+                **self._build_cpu_topology_env(),
+            }
             cli_cmd = self.bottles.build_cli_command(
                 ["run", "-b", bottle_name, "-e", str(setup_exe)],
                 extra_ro_paths=[setup_exe.parent],
+                extra_env=manual_env,
             )
+            proc_env = os.environ.copy()
+            proc_env.update(manual_env)
             self._run_and_monitor_unpack(
                 cmd=cli_cmd,
-                env=os.environ.copy(),
+                env=proc_env,
                 cwd=setup_exe.parent,
                 bottle_path=bottle_path,
                 target_dir=target_dir,
@@ -597,13 +722,43 @@ class RepackInstaller:
                 on_progress=on_progress,
             )
         finally:
+            if cls_patcher:
+                cls_patcher.stop()
             self.bottles.stop_bottle_wineserver(bottle_name, bottle_path)
             self.bottles.remove_headless_installer_guards(bottle_name, rollback_guards)
             self.bottles.set_virtual_desktop(bottle_name, False, virtual_desktop_res)
+            self.bottles.set_installer_safe_sync_mode(bottle_name, False)
 
     # ------------------------------------------------------------------
     # Subprocess Runner & Live Disk-Growth Monitor
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _active_unpacker_tools(bottle_path: Path) -> list[str]:
+        """Return names of active FitGirl subcompressor processes (`cls-*`, `srep`, `xtool`, `lolz`)
+        running inside `bottle_path` so the UI shows live decompression activity even while
+        blocks are buffered in RAM.
+        """
+        prefix_str = str(bottle_path)
+        proc_root = Path("/proc")
+        found: list[str] = []
+        if not proc_root.is_dir():
+            return found
+        tokens = ("xtool", "srep", "lolz", "lollypop", "magic2", "oo2reck", "pzlib", "ztool", "setup.tmp")
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                cmdline = (entry / "cmdline").read_bytes().decode("utf-8", errors="ignore").lower()
+                matched = next((t for t in tokens if t in cmdline), None)
+                if not matched:
+                    continue
+                environ = (entry / "environ").read_bytes().decode("utf-8", errors="ignore")
+                if prefix_str in environ and matched not in found:
+                    found.append(matched)
+            except OSError:
+                continue
+        return found
 
     @staticmethod
     def _installer_children_still_running(bottle_path: Path) -> bool:
@@ -717,13 +872,14 @@ class RepackInstaller:
                     size_str = f"{format_byte_size(installed_bytes)} unpacked"
 
                 speed_str = f" • {format_byte_size(ema_speed)}/s" if ema_speed > 1024 else ""
+                active_tools = self._active_unpacker_tools(bottle_path)
+                tools_str = f" • Active: {', '.join(active_tools)}" if active_tools else ""
                 mem_avail, swap_used = read_memory_status()
                 mem_str = f"\nFree RAM: {format_byte_size(mem_avail)} • Swap in use: {format_byte_size(swap_used)}"
                 stall_str = ""
                 if stalled_seconds >= 120:
                     stall_str = (
-                        f"\nNo new data written for {int(stalled_seconds // 60)} min "
-                        "(the decompressor may be working in RAM)."
+                        f"\nBuffering large block in RAM ({int(stalled_seconds // 60)} min since last disk flush)."
                     )
                     if mem_avail < LOW_MEMORY_BYTES:
                         stall_str += " Memory is very low: close browsers/apps to speed this up."
@@ -732,7 +888,7 @@ class RepackInstaller:
                         stage_index=3,
                         total_stages=4,
                         stage_title=stage_title,
-                        detail=f"{size_str}{speed_str} — {mode_note}{mem_str}{stall_str}",
+                        detail=f"{size_str}{speed_str}{tools_str} — {mode_note}{mem_str}{stall_str}",
                         fraction=overall_fraction,
                         step_fraction=step_fraction,
                         installed_bytes=installed_bytes,

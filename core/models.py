@@ -153,6 +153,7 @@ class InstallRequest:
     download_artwork: bool = True
     configure_controller: bool = True
     strip_overlay_preload: bool = False
+    limit_installer_ram: bool = True
 
     def __post_init__(self) -> None:
         if not self.install_subdir_name:
@@ -212,6 +213,7 @@ class AppSettings:
     apply_controller_layout: bool = True
     auto_restart_steam: bool = True
     block_quicksfv_headless: bool = True
+    limit_installer_ram: bool = True
     virtual_desktop_res: str = "1280x720"
     baseline_dependencies: list[str] = field(
         default_factory=lambda: list(DEFAULT_BASELINE_DEPS)

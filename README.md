@@ -14,8 +14,9 @@ A native Fedora Linux desktop application built with **Python 3**, **GTK4**, and
 2. **Two Installation Modes (`core/installer.py`)**
    - **Mode A — Headless / Silent Install (Default)**:
      - Runs `setup.exe` with Inno Setup silent flags (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOICONS /DIR="C:\Games\<GameName>" /TASKS="!desktopicon,!quicklaunchicon,!directx,!vcredist,!dotnet,!redist"`).
-     - Wraps execution inside an isolated virtual X11 framebuffer (`xvfb-run`) and mutes Wine installer audio via multi-layer guards (temporary Wine null audio driver registry override + `WINEDLLOVERRIDES` + PipeWire/PulseAudio `pactl` sink-input muter) so **zero windows pop up** and **zero FitGirl installer music plays**.
-     - Displays a 4-stage progress checklist and live disk-size growth + unpack speed (`GiB unpacked • MiB/s`).
+     - Wraps execution inside an isolated virtual X11 framebuffer (`xvfb-run`) and mutes Wine installer audio via multi-layer guards (temporary Wine null audio driver registry override + PipeWire/PulseAudio `pactl` sink-input muter) so **zero windows pop up** and **zero FitGirl installer music plays**.
+     - **2 GB Safe Unpacker Mode (Prevents 5% `srep` / `xtool` Freeze)**: Automatically patches extracted `Temp/is-*.tmp/CLS.ini` (`Memory=512m`, `MaxMemoryUsage=1024m`, `MaxThreadsUsage=50%`) and `arc.ini` (`t50p`) on startup — applying FitGirl's 2 GB RAM limiter even in `/VERYSILENT` mode where custom Pascal checkboxes can't be ticked — and temporarily disables Wine `fsync` & `STAGING_SHARED_MEMORY` during unpacking so 32-bit `setup.tmp` / `CLS-srep` never crashes or deadlocks pipes, restoring full `fsync` + `DXVK` + `VKD3D` once `setup.exe` exits.
+     - Displays dual progress bars (overall + current step), a 4-stage checklist, active decompressor status (`cls-magic2`, `srep`, `xtool`), and live disk-size growth + unpack speed (`GiB unpacked • MiB/s`).
    - **Mode B — Manual Install (Virtual Desktop)**:
      - Temporarily enables a `1280x720` contained Wine Virtual Desktop so you can manually choose language/bonus packs, then automatically disables Virtual Desktop mode once `setup.exe` exits.
 

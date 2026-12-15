@@ -826,6 +826,39 @@ class BottlesManager:
                 "Desktop",
             )
 
+    def set_installer_safe_sync_mode(self, bottle_name: str, enabled: bool) -> None:
+        """Temporarily switch a Gaming Bottle to server-side `wine` sync and disable
+        DXVK/VKD3D (`STAGING_SHARED_MEMORY=1`) while running FitGirl's `setup.exe`.
+
+        Prevents 32-bit `setup.tmp` <-> 64-bit `cls-*_x64.exe` / `xtool.exe` pipe & event
+        deadlocks under `WINEFSYNC=1` and `STAGING_SHARED_MEMORY=1`, then restores full
+        `fsync` + `dxvk` + `vkd3d` immediately after unpacking finishes.
+        """
+        if enabled:
+            self._run_cli(
+                [
+                    "edit",
+                    "-b",
+                    bottle_name,
+                    "--params",
+                    "sync:wine,dxvk:false,vkd3d:false",
+                ],
+                timeout=60,
+                check=False,
+            )
+        else:
+            self._run_cli(
+                [
+                    "edit",
+                    "-b",
+                    bottle_name,
+                    "--params",
+                    "sync:fsync,dxvk:true,vkd3d:true,discrete_gpu:true",
+                ],
+                timeout=60,
+                check=False,
+            )
+
     def apply_headless_installer_guards(
         self,
         bottle_name: str,

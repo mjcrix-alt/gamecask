@@ -140,6 +140,15 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.quicksfv_row.connect("notify::active", self._on_any_changed)
         bottles_group.add(self.quicksfv_row)
 
+        self.ram_limit_row = Adw.SwitchRow()
+        self.ram_limit_row.set_title("2 GB Safe Unpacker Mode (CLS.ini & Sync Guard)")
+        self.ram_limit_row.set_subtitle(
+            "Automatically patches extracted CLS.ini/arc.ini and disables Wine fsync/SHM during unpacking so srep/xtool never crash or freeze"
+        )
+        self.ram_limit_row.set_active(settings.limit_installer_ram)
+        self.ram_limit_row.connect("notify::active", self._on_any_changed)
+        bottles_group.add(self.ram_limit_row)
+
         self.deps_row = Adw.EntryRow()
         self.deps_row.set_title("Baseline Bottle Dependencies")
         self.deps_row.set_text(", ".join(settings.baseline_dependencies))
@@ -225,6 +234,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         s.bottles_backend = BACKEND_OPTIONS[self.backend_row.get_selected()][0]
         s.virtual_desktop_res = VDESKTOP_RESOLUTIONS[self.res_row.get_selected()]
         s.block_quicksfv_headless = self.quicksfv_row.get_active()
+        s.limit_installer_ram = self.ram_limit_row.get_active()
 
         deps_raw = self.deps_row.get_text()
         parsed_deps = [d.strip() for d in deps_raw.split(",") if d.strip()]

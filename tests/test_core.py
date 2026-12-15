@@ -15,7 +15,12 @@ from core.controller import (
     SteamControllerConfigurator,
     build_gamepad_paddles_vdf,
 )
-from core.installer import RepackInstaller, find_setup_exe, scan_game_executables
+from core.installer import (
+    RepackInstaller,
+    find_setup_exe,
+    patch_fitgirl_cls_and_arc_ini,
+    scan_game_executables,
+)
 from core.launch_wrapper import (
     analyze_wrapper_requirement,
     generate_steam_launch_wrapper,
@@ -294,6 +299,42 @@ class CoreLogicTests(unittest.TestCase):
             self.assertEqual(len(cfg.games), 1)
             cfg.remove_game(g.id)
             self.assertEqual(len(cfg.games), 0)
+
+    def test_fitgirl_cls_and_arc_ini_2gb_limiter_patch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            is_tmp = Path(tmp) / "is-RE3TEST.tmp"
+            is_tmp.mkdir()
+            cls_file = is_tmp / "CLS.ini"
+            arc_file = is_tmp / "arc.ini"
+            cls_file.write_text(
+                "[Srep]\r\nMemory=60%-2048m\r\n\r\n"
+                "[magic2l]\r\nMaxThreadsUsage=100%\r\nMaxMemoryUsage=75%-10m\r\nldmfMaxMemoryUsage=1024m\r\n",
+                encoding="utf-8",
+            )
+            arc_file.write_text(
+                "[External compressor:xt]\r\nunpackcmd = xtool.exe d:precomp:t100p - - <stdin> <stdout>\r\n"
+                "[External compressor:pzlib]\r\nunpackcmd = pZLib d -t100p - -o - <stdin> <stdout>\r\n",
+                encoding="utf-8",
+            )
+
+            patched = patch_fitgirl_cls_and_arc_ini(is_tmp)
+            self.assertEqual(len(patched), 2)
+
+            cls_after = cls_file.read_text(encoding="utf-8")
+            self.assertIn("Memory=512m", cls_after)
+            self.assertIn("MaxMemoryUsage=1024m", cls_after)
+            self.assertIn("ldmfMaxMemoryUsage=512m", cls_after)
+            self.assertIn("MaxThreadsUsage=50%", cls_after)
+            self.assertNotIn("60%-2048m", cls_after)
+            self.assertNotIn("75%-10m", cls_after)
+
+            arc_after = arc_file.read_text(encoding="utf-8")
+            self.assertIn("d:precomp:t50p", arc_after)
+            self.assertIn("-t50p", arc_after)
+            self.assertNotIn("t100p", arc_after)
+
+            # Second pass should be idempotent (0 newly modified files)
+            self.assertEqual(patch_fitgirl_cls_and_arc_ini(is_tmp), [])
 
     def test_gamepad_paddles_vdf_structure(self) -> None:
         vdf_str = build_gamepad_paddles_vdf()
