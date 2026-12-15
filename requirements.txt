@@ -1,0 +1,4 @@
+# Python dependencies (install system GTK4 bindings via Fedora dnf first; see README.md)
+PyGObject>=3.46.0
+vdf>=3.4
+requests>=2.31.0
