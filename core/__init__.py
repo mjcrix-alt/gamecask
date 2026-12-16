@@ -1,1 +1,1 @@
-"""Core backend modules for FitGirl Bottles & Steam Manager."""
+"""Core backend modules for GameCask."""

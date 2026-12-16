@@ -1,4 +1,4 @@
-# FitGirl Bottles & Steam Manager (GTK4 + libadwaita)
+# GameCask (GTK4 + libadwaita)
 
 A native Fedora Linux desktop application built with **Python 3**, **GTK4**, and **libadwaita** that automates installing, configuring, and managing FitGirl repack games through **Bottles** and **Steam** — with automatic SteamGridDB artwork, Steam Controller L4/L5/R4/R5 back-paddle pre-mapping, and automatic keep-alive process tracking so Steam Input never drops out.
 
@@ -53,11 +53,11 @@ A native Fedora Linux desktop application built with **Python 3**, **GTK4**, and
 ## Project Structure
 
 ```text
-fitgirl-bottles-manager/
+gamecask/
 ├── main.py                      # GTK4 / Adw.Application entry point
 ├── requirements.txt             # Python package list (PyGObject, vdf, requests)
 ├── install-fedora-deps.sh       # Fedora dnf + pip setup script
-├── fitgirl-bottles-manager.desktop
+├── gamecask.desktop
 ├── core/
 │   ├── models.py                # Dataclasses & FitGirl title sanitizer
 │   ├── config.py                # Persistent settings & library JSON store
@@ -112,13 +112,13 @@ python3 -m pip install --user vdf requests
 ### 3. Run the Application
 
 ```bash
-cd /home/michael/.gemini/antigravity/scratch/fitgirl-bottles-manager
+cd /home/michael/.gemini/antigravity/scratch/gamecask
 python3 main.py
 ```
 
 ### 4. Run Tests
 
 ```bash
-cd /home/michael/.gemini/antigravity/scratch/fitgirl-bottles-manager
+cd /home/michael/.gemini/antigravity/scratch/gamecask
 python3 -m unittest discover -s tests -v
 ```

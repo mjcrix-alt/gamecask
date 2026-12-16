@@ -46,7 +46,7 @@ class SteamGridDBClient:
         return {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "FitGirl-Bottles-Manager/1.0 (Fedora Linux; GTK4)",
+            "User-Agent": "GameCask/1.0 (Fedora Linux; GTK4)",
         }
 
     def _get_json(self, endpoint: str, params: dict[str, str] | None = None) -> dict:
@@ -124,7 +124,7 @@ class SteamGridDBClient:
         try:
             resp = requests.get(
                 url,
-                headers={"User-Agent": "FitGirl-Bottles-Manager/1.0"},
+                headers={"User-Agent": "GameCask/1.0"},
                 timeout=self.timeout,
             )
             if resp.status_code != 200 or not resp.content:

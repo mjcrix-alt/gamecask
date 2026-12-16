@@ -5,13 +5,15 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import threading
 from typing import Callable
 
 from core.models import AppSettings, InstalledGame
 
-APP_SLUG = "fitgirl-bottles-manager"
+APP_SLUG = "gamecask"
+LEGACY_APP_SLUG = "fitgirl-bottles-manager"
 
 
 def _xdg_config_dir() -> Path:
@@ -41,6 +43,10 @@ class ConfigManager:
         self.config_dir = Path(config_dir) if config_dir else _xdg_config_dir()
         self.data_dir = Path(data_dir) if data_dir else _xdg_data_dir()
         self.state_dir = Path(state_dir) if state_dir else _xdg_state_dir()
+
+        if config_dir is None and data_dir is None and state_dir is None:
+            self._migrate_legacy_dirs()
+
         self.settings_path = self.config_dir / "settings.json"
         self.library_path = self.data_dir / "library.json"
         self._lock = threading.RLock()
@@ -52,6 +58,20 @@ class ConfigManager:
 
         self.settings: AppSettings = self._load_settings()
         self.games: list[InstalledGame] = self._load_library()
+
+    def _migrate_legacy_dirs(self) -> None:
+        """One-time migration from legacy `fitgirl-bottles-manager` XDG dirs into `gamecask`."""
+        pairs = (
+            (self.config_dir.parent / LEGACY_APP_SLUG, self.config_dir),
+            (self.data_dir.parent / LEGACY_APP_SLUG, self.data_dir),
+            (self.state_dir.parent / LEGACY_APP_SLUG, self.state_dir),
+        )
+        for old_dir, new_dir in pairs:
+            if old_dir.is_dir() and not new_dir.exists():
+                try:
+                    shutil.move(str(old_dir), str(new_dir))
+                except OSError:
+                    pass
 
     def add_listener(self, callback: Callable[[], None]) -> None:
         with self._lock:

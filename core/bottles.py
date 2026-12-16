@@ -562,7 +562,7 @@ class BottlesManager:
         """Download & cache official Microsoft VC++ 2015-2022 x64 & x86 redistributables once."""
         cache_dir = (
             Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-            / "fitgirl-bottles-manager"
+            / "gamecask"
             / "cache"
         )
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -580,7 +580,7 @@ class BottlesManager:
                 try:
                     req = urllib.request.Request(
                         url,
-                        headers={"User-Agent": "FitGirl-Bottles-Manager/1.0"},
+                        headers={"User-Agent": "GameCask/1.0"},
                     )
                     with urllib.request.urlopen(req, timeout=60) as resp:
                         tmp.write_bytes(resp.read())

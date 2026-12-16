@@ -21,11 +21,11 @@ from ui.settings_dialog import SettingsDialog
 
 
 class MainWindow(Adw.ApplicationWindow):
-    """Main Library window showing all managed FitGirl Bottles games."""
+    """Main Library window showing all managed GameCask Bottles games."""
 
     def __init__(self, app: Adw.Application, config: ConfigManager) -> None:
         super().__init__(application=app)
-        self.set_title("FitGirl Bottles & Steam Manager")
+        self.set_title("GameCask")
         self.set_default_size(1040, 740)
 
         self.config = config

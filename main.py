@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FitGirl Bottles & Steam Manager — GTK4 + libadwaita Desktop Application for Fedora Linux."""
+"""GameCask — GTK4 + libadwaita Desktop Application for Fedora Linux."""
 
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ from gi.repository import Adw, Gdk, Gio, Gtk
 from core.config import ConfigManager
 from ui.window import MainWindow
 
-APP_ID = "io.github.fitgirl.BottlesSteamManager"
+APP_ID = "io.github.mjcrix.GameCask"
 
 
-class FitGirlBottlesApp(Adw.Application):
+class GameCaskApp(Adw.Application):
     """Main libadwaita application."""
 
     def __init__(self) -> None:
@@ -54,7 +54,7 @@ class FitGirlBottlesApp(Adw.Application):
 
 
 def main() -> int:
-    app = FitGirlBottlesApp()
+    app = GameCaskApp()
     return app.run(sys.argv)
 
 
