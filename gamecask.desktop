@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=GameCask
 Comment=Automate Windows game repack installs into isolated Gaming Bottles with Steam Artwork & Controller Paddles
-Exec=python3 /home/michael/.gemini/antigravity/scratch/gamecask/main.py
+Exec=python3 /home/michael/Projects/gamecask/main.py
 Icon=applications-games
 Terminal=false
 Type=Application

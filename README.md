@@ -112,13 +112,13 @@ python3 -m pip install --user vdf requests
 ### 3. Run the Application
 
 ```bash
-cd /home/michael/.gemini/antigravity/scratch/gamecask
+cd ~/Projects/gamecask
 python3 main.py
 ```
 
 ### 4. Run Tests
 
 ```bash
-cd /home/michael/.gemini/antigravity/scratch/gamecask
+cd ~/Projects/gamecask
 python3 -m unittest discover -s tests -v
 ```
