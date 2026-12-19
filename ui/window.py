@@ -15,6 +15,9 @@ from core.installer import InstallProgress, format_byte_size
 from core.models import InstalledGame
 from core.pipeline import GamePipeline
 from core.steam import SteamManager
+from ui.messages import plain_toast, show_error
+from ui.storage_dialog import StorageDialog
+from ui.import_dialog import ImportDialog
 from ui.game_card import GameCard, ReconfigureGameDialog
 from ui.install_dialog import InstallRepackDialog
 from ui.settings_dialog import SettingsDialog
@@ -32,9 +35,13 @@ class MainWindow(Adw.ApplicationWindow):
         self.pipeline = GamePipeline(config)
         self._search_query = ""
         self._active_install_dialog: InstallRepackDialog | None = None
+        self._working = False
+        self.connect("close-request", self._on_close_request)
 
         self._build_ui()
         self.refresh_library_view()
+        for warning in config.load_warnings:
+            self.toast_overlay.add_toast(plain_toast(warning, timeout=0))
 
     def _build_ui(self) -> None:
         self.toast_overlay = Adw.ToastOverlay()
@@ -48,7 +55,7 @@ class MainWindow(Adw.ApplicationWindow):
         install_content.set_icon_name("list-add-symbolic")
         install_content.set_label("Install Repack")
         install_btn.set_child(install_content)
-        install_btn.set_tooltip_text("Install a FitGirl repack into an isolated Gaming Bottle")
+        install_btn.set_tooltip_text("Install a repack into an isolated Gaming Bottle")
         install_btn.connect("clicked", self._on_install_clicked)
         header.pack_start(install_btn)
 
@@ -62,6 +69,16 @@ class MainWindow(Adw.ApplicationWindow):
         refresh_btn.set_tooltip_text("Recalculate Bottle disk usage")
         refresh_btn.connect("clicked", self._on_refresh_sizes_clicked)
         header.pack_end(refresh_btn)
+
+        storage_btn = Gtk.Button.new_from_icon_name("drive-harddisk-symbolic")
+        storage_btn.set_tooltip_text("Storage: game sizes, drives, and moving games")
+        storage_btn.connect("clicked", self._on_storage_clicked)
+        header.pack_end(storage_btn)
+
+        import_btn = Gtk.Button.new_from_icon_name("folder-download-symbolic")
+        import_btn.set_tooltip_text("Import games already installed in Bottles")
+        import_btn.connect("clicked", self._on_import_clicked)
+        header.pack_start(import_btn)
 
         self.search_toggle = Gtk.ToggleButton()
         self.search_toggle.set_icon_name("system-search-symbolic")
@@ -112,7 +129,7 @@ class MainWindow(Adw.ApplicationWindow):
         empty_page.set_icon_name("applications-games-symbolic")
         empty_page.set_title("No Repack Games Installed Yet")
         empty_page.set_description(
-            "Install FitGirl repacks into dedicated Gaming Bottles with automatic VC++/DirectX dependencies, "
+            "Install repacks into dedicated Gaming Bottles with automatic VC++/DirectX dependencies, "
             "silent headless unpacking, SteamGridDB artwork, keep-alive tracking, and L4/L5/R4/R5 Steam Controller paddles."
         )
         empty_cta = Gtk.Button(label="Select Repack Folder…")
@@ -120,7 +137,13 @@ class MainWindow(Adw.ApplicationWindow):
         empty_cta.add_css_class("pill")
         empty_cta.set_halign(Gtk.Align.CENTER)
         empty_cta.connect("clicked", self._on_install_clicked)
-        empty_page.set_child(empty_cta)
+        import_cta = Gtk.Button(label="Import From Bottles…")
+        import_cta.add_css_class("pill")
+        import_cta.connect("clicked", self._on_import_clicked)
+        empty_buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        empty_buttons.append(empty_cta)
+        empty_buttons.append(import_cta)
+        empty_page.set_child(empty_buttons)
         self.content_stack.add_named(empty_page, "empty")
 
         # Populated Library Grid + Footer Summary
@@ -198,13 +221,37 @@ class MainWindow(Adw.ApplicationWindow):
         total_bytes = sum(g.disk_usage_bytes for g in all_games)
         self.summary_label.set_label(
             f"{len(all_games)} installed {'game' if len(all_games) == 1 else 'games'} • "
-            f"Total Bottle prefix disk usage: {format_byte_size(total_bytes)}"
+            f"Total size: {format_byte_size(total_bytes)}"
         )
         self.content_stack.set_visible_child_name("library")
 
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
+
+    def _set_working(self, working: bool) -> None:
+        self._working = working
+
+    def _on_close_request(self, *_args: object) -> bool:
+        if self._working:
+            self.toast_overlay.add_toast(plain_toast("Wait for the current task to finish, or cancel it, before closing."))
+        return self._working
+
+    def _is_busy(self) -> bool:
+        """Moves, imports and installs all change Bottles and Steam, so run one at a time."""
+        dlg = self._active_install_dialog
+        busy = self._working or (dlg is not None and dlg.is_running)
+        if busy:
+            self.toast_overlay.add_toast(plain_toast("Wait for the current task to finish first."))
+        return busy
+
+    def _on_storage_clicked(self, *_args: object) -> None:
+        if not self._is_busy():
+            StorageDialog(self.pipeline, self.refresh_library_view, self._set_working).present(self)
+
+    def _on_import_clicked(self, *_args: object) -> None:
+        if not self._is_busy():
+            ImportDialog(self.pipeline, self.refresh_library_view, self._set_working).present(self)
 
     def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
         self._search_query = entry.get_text()
@@ -230,7 +277,7 @@ class MainWindow(Adw.ApplicationWindow):
             if not self.config.settings.auto_restart_steam and SteamManager.is_steam_running():
                 self.steam_banner.set_revealed(True)
             self.toast_overlay.add_toast(
-                Adw.Toast.new(f"Added '{game.title}' to Library & Steam.")
+                plain_toast(f"Added '{game.title}' to Library & Steam.")
             )
 
         def _on_bg_progress(title: str, prog: InstallProgress) -> None:
@@ -245,7 +292,7 @@ class MainWindow(Adw.ApplicationWindow):
             else:
                 self.install_banner.set_revealed(False)
                 if err_msg:
-                    self.toast_overlay.add_toast(Adw.Toast.new(f"Install error: {err_msg}"))
+                    show_error(self, "Install Failed", err_msg)
 
         dlg = InstallRepackDialog(
             parent=self,
@@ -266,7 +313,7 @@ class MainWindow(Adw.ApplicationWindow):
             def _done() -> bool:
                 btn.set_sensitive(True)
                 self.refresh_library_view()
-                self.toast_overlay.add_toast(Adw.Toast.new("Updated Bottle disk usage."))
+                self.toast_overlay.add_toast(plain_toast("Updated Bottle disk usage."))
                 return False
 
             GLib.idle_add(_done)
@@ -277,17 +324,17 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             SteamManager.launch_via_steam(game.appid_64)
             self.toast_overlay.add_toast(
-                Adw.Toast.new(f"Launching '{game.title}' via Steam (steam://rungameid/{game.appid_64})…")
+                plain_toast(f"Launching '{game.title}' via Steam (steam://rungameid/{game.appid_64})…")
             )
         except Exception as exc:
-            self.toast_overlay.add_toast(Adw.Toast.new(f"Launch error: {exc}"))
+            self.toast_overlay.add_toast(plain_toast(f"Launch error: {exc}"))
 
     def _on_configure_game(self, game: InstalledGame) -> None:
         def _updated(_g: InstalledGame, msg: str) -> None:
             self.refresh_library_view()
             if not self.config.settings.auto_restart_steam and SteamManager.is_steam_running():
                 self.steam_banner.set_revealed(True)
-            self.toast_overlay.add_toast(Adw.Toast.new(msg))
+            self.toast_overlay.add_toast(plain_toast(msg))
 
         dlg = ReconfigureGameDialog(
             parent=self,
@@ -299,27 +346,38 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_confirm_delete_game(self, game: InstalledGame) -> None:
         size_str = format_byte_size(game.disk_usage_bytes)
+        others = self.pipeline.other_games_in_bottle(game)
+        files = (
+            f"• This game's files ({size_str}). Its Bottle stays because it also holds: {', '.join(others)}\n"
+            if others
+            else f"• The whole Bottle '{game.bottle_name}' ({size_str}), including any saves in it\n"
+        )
         body = (
             f"This will permanently delete:\n"
-            f"• Isolated Gaming Bottle '{game.bottle_name}' ({size_str})\n"
+            f"{files}"
             f"• Steam Non-Steam shortcut (AppID {game.appid_32}) from shortcuts.vdf\n"
             f"• Artwork files in config/grid/ and Steam Input controller profile"
         )
+        remove_hint = "\n\nRemove From List only hides it from GameCask and deletes nothing."
         if game.wrapper_script_path:
             body += f"\n• Launch wrapper script ({game.wrapper_script_path})"
 
         alert = Adw.AlertDialog.new(
             f"Uninstall {game.title}?",
-            body,
+            body + remove_hint,
         )
         alert.add_response("cancel", "Cancel")
+        alert.add_response("forget", "Remove From List")
         alert.add_response("uninstall", "Delete & Uninstall")
         alert.set_response_appearance("uninstall", Adw.ResponseAppearance.DESTRUCTIVE)
         alert.set_default_response("cancel")
         alert.set_close_response("cancel")
 
         def _on_resp(_dlg: Adw.AlertDialog, response: str) -> None:
-            if response != "uninstall":
+            if response == "forget":
+                self.config.remove_game(game.id)
+                self.refresh_library_view()
+            if response != "uninstall" or self._is_busy():
                 return
             self._perform_uninstall(game)
 
@@ -328,7 +386,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _perform_uninstall(self, game: InstalledGame) -> None:
         self.toast_overlay.add_toast(
-            Adw.Toast.new(f"Uninstalling '{game.title}' and cleaning Bottle & Steam files…")
+            plain_toast(f"Uninstalling '{game.title}' and cleaning Bottle & Steam files…")
         )
 
         def _worker() -> None:
@@ -341,12 +399,12 @@ class MainWindow(Adw.ApplicationWindow):
             def _done() -> bool:
                 self.refresh_library_view()
                 if err:
-                    self.toast_overlay.add_toast(Adw.Toast.new(f"Uninstall error: {err}"))
+                    show_error(self, "Uninstall Problem", err)
                 else:
                     if not self.config.settings.auto_restart_steam and SteamManager.is_steam_running():
                         self.steam_banner.set_revealed(True)
                     self.toast_overlay.add_toast(
-                        Adw.Toast.new(f"Completely uninstalled '{game.title}'.")
+                        plain_toast(f"Completely uninstalled '{game.title}'.")
                     )
                 return False
 

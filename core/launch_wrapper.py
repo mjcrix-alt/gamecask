@@ -2,7 +2,7 @@
 
 Modeled directly on the user's proven `~/.local/bin/sh2-steam-launch.sh` and
 `~/.local/bin/fortnite-steam-launch.sh` scripts, generalized for automatic detection across
-FitGirl repacks running in Bottles:
+repacks running in Bottles:
 
 1. Detects games where the launched executable hands off to a child binary or launcher
    (e.g., Unreal Engine 4/5 root stub `<Game>.exe` -> `<Game>/Binaries/Win64/*-Win64-Shipping.exe`,
@@ -123,18 +123,8 @@ def analyze_wrapper_requirement(
         if not reasons:
             reasons.append("Always-on Steam Input fresh wineserver & process tracking policy")
     elif launch_policy == LaunchPolicy.AUTO_WRAPPER:
-        # Apply automatically when Unreal Shipping, launcher handoff, or multi-exe handoff is detected,
-        # AND note that even single-exe Bottles games benefit from fresh wineserver + bottles-cli wait!
-        # Wait: let's re-read the user's prompt carefully:
-        # "i also have a script for when steam doesnt detect games are running after they are launched.
-        #  its currently applied to fortnite and silent hill 2. make that be applied automatically for
-        #  games where its needed so my steam controller works seamlessly"
-        #Notice why `bottles-cli run -b <Bottle> -e <Exe>` ALSO loses tracking or Steam Controller back
-        # paddles whenever:
-        # 1) Unreal Engine (`*-Shipping.exe` / `Engine/`),
-        # 2) Launcher/Bootstrapper (`*Launcher*`, `*Bootstrapper*`, `REDprelauncher`, etc.),
-        # 3) Multiple executables in the game directory where root exe spawns child exe, OR
-        # 4) A stale `wineserver` was started outside Steam!
+        # Steam loses track of the game (and drops Steam Input) when the launched exe hands off
+        # to another process, so wrap Unreal bootstrappers, launchers, and multi-exe folders.
         needs_wrapper = bool(has_unreal_shipping or has_engine_dir or has_launcher_stub or len(exe_paths) > 1)
     else:
         needs_wrapper = False
@@ -224,11 +214,11 @@ fi
         launcher_cleanup_block = f"""
 # Clean up any resident sub-launcher left open after the main game exited
 LAUNCHER_PATTERN={quoted_lpat}
-if pgrep -f "$LAUNCHER_PATTERN" >/dev/null 2>&1; then
+if [ -n "$(prefix_pids "$LAUNCHER_PATTERN")" ]; then
     log "closing resident sub-launcher ($LAUNCHER_PATTERN)"
-    pkill -TERM -f "$LAUNCHER_PATTERN" 2>/dev/null || true
+    prefix_pids "$LAUNCHER_PATTERN" | xargs -r kill -TERM 2>/dev/null || true
     sleep 2
-    pkill -KILL -f "$LAUNCHER_PATTERN" 2>/dev/null || true
+    prefix_pids "$LAUNCHER_PATTERN" | xargs -r kill -KILL 2>/dev/null || true
 fi
 """
 
@@ -247,7 +237,18 @@ LOG={quoted_log}
 mkdir -p "$(dirname "$LOG")"
 log() {{ echo "$(date '+%F %T') $*" >> "$LOG"; }}
 
-game_running() {{ pgrep -f "$GAME_PATTERN" >/dev/null 2>&1; }}
+# PIDs matching $1 inside this game's own prefix. bottles-cli is skipped because its
+# command line contains the game's path and would look like the game itself.
+prefix_pids() {{
+    local pid
+    for pid in $(pgrep -f -- "$1"); do
+        tr '\\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | grep -qF 'bottles-cli' && continue
+        tr '\\0' '\\n' 2>/dev/null < "/proc/$pid/environ" \\
+            | grep -qxF -e "WINEPREFIX=$PREFIX" -e "WINEPREFIX=$PREFIX/" && echo "$pid"
+    done
+}}
+
+game_running() {{ [ -n "$(prefix_pids "$GAME_PATTERN" 2>/dev/null)" ]; }}
 
 {overlay_block}log "start ({game_title})"
 
@@ -259,21 +260,24 @@ CLI_PID=$!
 
 # Wait for the real game process to appear (up to ~2 minutes), then stay alive until it exits.
 seen_game=0
-for _ in $(seq 1 60); do
+for attempt in $(seq 1 60); do
     if game_running; then
         seen_game=1
         break
     fi
-    # If bottles-cli exited and no matching child appeared after 20s, stop waiting early
-    if ! kill -0 "$CLI_PID" 2>/dev/null && [ "$_"-gt 10 ] 2>/dev/null; then
-        game_running && {{ seen_game=1; break; }}
+    # If bottles-cli exited and no game process appeared after 20s, stop waiting early
+    if [ "$attempt" -gt 10 ] && ! kill -0 "$CLI_PID" 2>/dev/null; then
+        break
     fi
     sleep 2
 done
 
 if [ "$seen_game" = 1 ]; then
     log "game process detected ($GAME_PATTERN)"
-    while game_running; do
+    # Require several misses in a row so a launcher-to-game handoff is not seen as an exit
+    misses=0
+    while [ "$misses" -lt 3 ]; do
+        if game_running; then misses=0; else misses=$((misses + 1)); fi
         sleep 2
     done
     log "game process exited"
@@ -286,9 +290,6 @@ wait "$CLI_PID" 2>/dev/null
 log "done"
 exit 0
 """
-    # Fix shell integer comparison spacing in generated script (`[ "$_" -gt 10 ]`)
-    script_content = script_content.replace('[ "$_"-gt 10 ]', '[ "$_" -gt 10 ]')
-
     script_path.write_text(script_content, encoding="utf-8")
     os.chmod(script_path, 0o755)
     return script_path

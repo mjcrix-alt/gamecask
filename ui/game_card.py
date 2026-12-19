@@ -91,7 +91,7 @@ class GameCard(Gtk.Box):
         meta_box.append(bottle_lbl)
 
         size_str = format_byte_size(game.disk_usage_bytes) if game.disk_usage_bytes > 0 else "Size unknown"
-        size_lbl = Gtk.Label(label=f"Prefix Size: {size_str}")
+        size_lbl = Gtk.Label(label=f"Size: {size_str}")
         size_lbl.set_halign(Gtk.Align.START)
         size_lbl.add_css_class("caption")
         size_lbl.add_css_class("dim-label")
@@ -225,9 +225,14 @@ class ReconfigureGameDialog(Adw.Dialog):
         exe_group = Adw.PreferencesGroup()
         exe_group.set_title("Primary Game Executable")
         exe_group.set_description(
-            f"Bottle: {self.game.bottle_name} • AppID: {self.game.appid_32}"
+            f"Bottle: {GLib.markup_escape_text(self.game.bottle_name)} • AppID: {self.game.appid_32}"
         )
         box.append(exe_group)
+        if self.game.uses_own_shortcut:
+            exe_group.set_description(
+                "This game uses the Steam shortcut you made yourself. Applying changes here replaces "
+                "it with one that starts the game through Bottles."
+            )
 
         labels = [
             f"{c.rel_path} ({format_byte_size(c.size_bytes)})"
@@ -245,7 +250,7 @@ class ReconfigureGameDialog(Adw.Dialog):
 
         browse_row = Adw.ActionRow()
         browse_row.set_title("Custom Executable Path")
-        browse_row.set_subtitle(self.game.exe_path)
+        browse_row.set_subtitle(GLib.markup_escape_text(self.game.exe_path))
         self._custom_exe_path = Path(self.game.exe_path) if self.game.exe_path else None
         self._browse_row = browse_row
 
@@ -259,7 +264,7 @@ class ReconfigureGameDialog(Adw.Dialog):
 
         # Steam Input & Keep-Alive Wrapper group
         wrap_group = Adw.PreferencesGroup()
-        wrap_group.set_title("Steam Launch & Controller Options")
+        wrap_group.set_title("Steam Launch &amp; Controller Options")
         box.append(wrap_group)
 
         self.policy_combo = Adw.ComboRow()
@@ -302,7 +307,7 @@ class ReconfigureGameDialog(Adw.Dialog):
         idx = self.exe_combo.get_selected()
         if 0 <= idx < len(self._candidates):
             self._custom_exe_path = Path(self._candidates[idx].path)
-            self._browse_row.set_subtitle(str(self._custom_exe_path))
+            self._browse_row.set_subtitle(GLib.markup_escape_text(str(self._custom_exe_path)))
 
     def _on_browse_exe(self, *_args: object) -> None:
         dialog = Gtk.FileDialog()
@@ -324,7 +329,7 @@ class ReconfigureGameDialog(Adw.Dialog):
                 gfile = dlg.open_finish(res)
                 if gfile and gfile.get_path():
                     self._custom_exe_path = Path(gfile.get_path())
-                    self._browse_row.set_subtitle(str(self._custom_exe_path))
+                    self._browse_row.set_subtitle(GLib.markup_escape_text(str(self._custom_exe_path)))
             except GLib.Error:
                 pass
 

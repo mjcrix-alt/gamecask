@@ -31,8 +31,8 @@ from core.vdf_compat import (
     text_loads,
 )
 
-TEMPLATE_FILENAME = "controller_neptune_fitgirl_paddles.vdf"
-GENERIC_TEMPLATE_FILENAME = "fitgirl_gamepad_paddles.vdf"
+TEMPLATE_FILENAME = "controller_neptune_gamecask_paddles.vdf"
+GENERIC_TEMPLATE_FILENAME = "gamecask_gamepad_paddles.vdf"
 
 # Back-paddle mapping specification:
 #   Steam Input VDF input key -> XInput button binding
@@ -42,6 +42,24 @@ REAR_PADDLE_BINDINGS: dict[str, str] = {
     "button_back_right_upper": "xinput_button B",  # R4 -> B (button_B)
     "button_back_right": "xinput_button Y",        # R5 -> Y (button_Y)
 }
+
+
+def _read_vdf_for_update(path: Path, root_key: str) -> dict | None:
+    """Read a Steam text VDF that is about to be rewritten.
+
+    Returns `{}` if the file is missing or empty, or None if it has content we cannot fully
+    read. Callers must leave the file alone on None: rewriting it would lose the user's data.
+    """
+    if not path.is_file():
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8")
+        if not text.strip():
+            return {}
+        data = text_loads(text)
+    except Exception:
+        return None
+    return data if isinstance(data.get(root_key), dict) else None
 
 
 @dataclass(frozen=True)
@@ -594,7 +612,7 @@ class SteamControllerConfigurator:
 
         neptune_dest = self.templates_dir / TEMPLATE_FILENAME
         generic_dest = self.templates_dir / GENERIC_TEMPLATE_FILENAME
-        xbox_dest = self.templates_dir / "controller_xboxone_fitgirl_paddles.vdf"
+        xbox_dest = self.templates_dir / "controller_xboxone_gamecask_paddles.vdf"
 
         atomic_write_text(neptune_dest, neptune_vdf)
         atomic_write_text(generic_dest, build_gamepad_paddles_vdf(controller_type="controller_generic"))
@@ -662,13 +680,10 @@ class SteamControllerConfigurator:
             cs_path = cfg_root / cs_name
             if not cs_path.is_file() and not cs_name.startswith("configset_controller_"):
                 continue
+            data = _read_vdf_for_update(cs_path, "controller_config")
+            if data is None:
+                continue
             create_bak_backup(cs_path)
-            data: dict = {}
-            if cs_path.is_file():
-                try:
-                    data = text_loads(cs_path.read_text(encoding="utf-8", errors="replace"))
-                except Exception:
-                    data = {}
             root_block = data.get("controller_config")
             if not isinstance(root_block, dict):
                 root_block = {}
@@ -687,15 +702,16 @@ class SteamControllerConfigurator:
             updated_configsets.append(cs_path)
 
         # 3. Link in `userdata/<steam_id>/config/localconfig.vdf` so Steam Input is explicitly enabled
-        updated_lc: Path | None = None
         localconfig_path.parent.mkdir(parents=True, exist_ok=True)
+        lc_data = _read_vdf_for_update(localconfig_path, "UserLocalConfigStore")
+        if lc_data is None:
+            return ControllerSetupResult(
+                template_path=template_path,
+                autosave_dir=app_autosave_dir,
+                updated_configsets=updated_configsets,
+                updated_localconfig=None,
+            )
         create_bak_backup(localconfig_path)
-        lc_data: dict = {}
-        if localconfig_path.is_file():
-            try:
-                lc_data = text_loads(localconfig_path.read_text(encoding="utf-8", errors="replace"))
-            except Exception:
-                lc_data = {}
 
         store = lc_data.get("UserLocalConfigStore")
         if not isinstance(store, dict):
@@ -720,13 +736,12 @@ class SteamControllerConfigurator:
         }
 
         atomic_write_text(localconfig_path, text_dumps(lc_data))
-        updated_lc = localconfig_path
 
         return ControllerSetupResult(
             template_path=template_path,
             autosave_dir=app_autosave_dir,
             updated_configsets=updated_configsets,
-            updated_localconfig=updated_lc,
+            updated_localconfig=localconfig_path,
         )
 
     def remove_shortcut_layout(
@@ -749,7 +764,7 @@ class SteamControllerConfigurator:
 
             for cs_path in sorted(cfg_root.glob("configset_*.vdf")):
                 try:
-                    data = text_loads(cs_path.read_text(encoding="utf-8", errors="replace"))
+                    data = text_loads(cs_path.read_text(encoding="utf-8"))
                     root_block = data.get("controller_config")
                     if isinstance(root_block, dict) and (
                         app_key in root_block or appid_key in root_block
@@ -763,7 +778,7 @@ class SteamControllerConfigurator:
 
         if localconfig_path.is_file():
             try:
-                lc_data = text_loads(localconfig_path.read_text(encoding="utf-8", errors="replace"))
+                lc_data = text_loads(localconfig_path.read_text(encoding="utf-8"))
                 store = lc_data.get("UserLocalConfigStore")
                 apps_block = store.get("apps") if isinstance(store, dict) else None
                 if isinstance(apps_block, dict) and appid_key in apps_block:

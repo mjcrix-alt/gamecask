@@ -1,4 +1,4 @@
-"""Unit and integration tests for FitGirl Bottles & Steam Manager."""
+"""Unit and integration tests for GameCask."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from core.controller import (
 from core.installer import (
     RepackInstaller,
     find_setup_exe,
-    patch_fitgirl_cls_and_arc_ini,
+    patch_cls_and_arc_ini,
     scan_game_executables,
 )
 from core.launch_wrapper import (
@@ -45,13 +45,14 @@ from core.vdf_compat import (
 class CoreLogicTests(unittest.TestCase):
     def test_clean_game_title_and_bottle_sanitization(self) -> None:
         cases = [
-            ("Cyberpunk 2077 [FitGirl Repack]", "Cyberpunk 2077"),
-            ("Silent.Hill.2.v1.04.MULTi14-FitGirl.Repack", "Silent Hill 2"),
+            ("Cyberpunk 2077 [Repack]", "Cyberpunk 2077"),
+            ("Silent.Hill.2.v1.04.MULTi14-Group.Repack", "Silent Hill 2"),
             (
-                "ELDEN RING (v1.12 + DLCs, MULTi14) [FitGirl Repack, Selective Download - from 47.4 GB]",
+                "ELDEN RING (v1.12 + DLCs, MULTi14) [Repack, Selective Download - from 47.4 GB]",
                 "ELDEN RING",
             ),
-            ("God of War: Ragnarok - FitGirl Repack", "God of War: Ragnarok"),
+            ("God of War: Ragnarok - Group Repack", "God of War: Ragnarok"),
+            ("Spider-Man Repack", "Spider-Man"),
         ]
         for raw, expected in cases:
             with self.subTest(raw=raw):
@@ -76,7 +77,7 @@ class CoreLogicTests(unittest.TestCase):
                     "AppName": app_name,
                     "Exe": exe,
                     "AllowOverlay": 1,
-                    "tags": {"0": "FitGirl", "1": "Bottles"},
+                    "tags": {"0": "GameCask", "1": "Bottles"},
                 }
             }
         }
@@ -300,7 +301,7 @@ class CoreLogicTests(unittest.TestCase):
             cfg.remove_game(g.id)
             self.assertEqual(len(cfg.games), 0)
 
-    def test_fitgirl_cls_and_arc_ini_2gb_limiter_patch(self) -> None:
+    def test_cls_and_arc_ini_2gb_limiter_patch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             is_tmp = Path(tmp) / "is-RE3TEST.tmp"
             is_tmp.mkdir()
@@ -317,7 +318,7 @@ class CoreLogicTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            patched = patch_fitgirl_cls_and_arc_ini(is_tmp)
+            patched = patch_cls_and_arc_ini(is_tmp)
             self.assertEqual(len(patched), 2)
 
             cls_after = cls_file.read_text(encoding="utf-8")
@@ -334,7 +335,7 @@ class CoreLogicTests(unittest.TestCase):
             self.assertNotIn("t100p", arc_after)
 
             # Second pass should be idempotent (0 newly modified files)
-            self.assertEqual(patch_fitgirl_cls_and_arc_ini(is_tmp), [])
+            self.assertEqual(patch_cls_and_arc_ini(is_tmp), [])
 
     def test_gamepad_paddles_vdf_structure(self) -> None:
         vdf_str = build_gamepad_paddles_vdf()

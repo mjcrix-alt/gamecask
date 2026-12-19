@@ -25,36 +25,33 @@ class LaunchPolicy(str, Enum):
 # vcredist2022 is Microsoft's unified 2015-2022 runtime (supersedes 2015 & 2019).
 DEFAULT_BASELINE_DEPS: list[str] = [
     "vcredist2022",
-    "d3dx9",
-    "d3dcompiler_43",
-    "d3dcompiler_47",
 ]
 
 
 def clean_game_title(raw_name: str) -> str:
-    """Clean a FitGirl repack folder name into a canonical game title.
+    """Clean a repack folder name into a canonical game title.
 
     Examples:
-        "Cyberpunk 2077 [FitGirl Repack]" -> "Cyberpunk 2077"
-        "Silent.Hill.2.v1.04.MULTi14-FitGirl.Repack" -> "Silent Hill 2"
-        "ELDEN RING (v1.12 + DLCs, MULTi14) [FitGirl Repack, Selective Download]" -> "ELDEN RING"
+        "Cyberpunk 2077 [Repack]" -> "Cyberpunk 2077"
+        "Silent.Hill.2.v1.04.MULTi14-Repack" -> "Silent Hill 2"
+        "ELDEN RING (v1.12 + DLCs, MULTi14) [Repack, Selective Download]" -> "ELDEN RING"
     """
     name = raw_name.strip()
     if not name:
         return "Unknown Game"
 
-    # Remove bracketed tags like [FitGirl Repack, Selective Download - from 32 GB]
+    # Remove bracketed tags like [Repack, Selective Download - from 32 GB]
     name = re.sub(r"\[[^\]]*\]", " ", name)
 
     # Remove parenthesized blocks containing repack/version/multi/dlc metadata
     name = re.sub(
-        r"\((?:[^)]*\b(?:fitgirl|repack|multi\d*|v?\d+\.\d+|build\s*\d+|dlc|bonus|selective|ost|update|hotfix|edition\s*v\d)[^)]*)\)",
+        r"\((?:[^)]*\b(?:repack|multi\d*|v?\d+\.\d+|build\s*\d+|dlc|bonus|selective|ost|update|hotfix|edition\s*v\d)[^)]*)\)",
         " ",
         name,
         flags=re.IGNORECASE,
     )
 
-    # Strip scene version suffixes before converting dot separators (e.g. `.v1.04.MULTi14-FitGirl.Repack`)
+    # Strip scene version suffixes before converting dot separators (e.g. `.v1.04.MULTi14-Repack`)
     name = re.sub(
         r"(?:[\s._-]+)\bv\d+(?:\.\d+){1,4}[a-z]?\b.*$",
         "",
@@ -68,9 +65,9 @@ def clean_game_title(raw_name: str) -> str:
     else:
         name = name.replace("_", " ")
 
-    # Strip trailing FitGirl / Repack / MULTi / version suffixes
+    # Strip trailing "- <name> Repack" / Repack / MULTi / version suffixes
     name = re.sub(
-        r"[-–—:\s]*\b(?:fitgirl(?:\s*repack)?|repack|selective\s*download.*|multi\d+.*)\b.*$",
+        r"(?:\s+[-–—]\s+\w+\s+repack\b|[-–—:\s]*\b(?:repack|selective\s*download.*|multi\d+.*)\b).*$",
         "",
         name,
         flags=re.IGNORECASE,
@@ -97,7 +94,7 @@ def sanitize_bottle_name(title: str) -> str:
     # Remove characters invalid in Windows/Wine/Bottles filenames
     safe = re.sub(r'[<>:"/\\|?*\'`!@#$%^&+=~]', "", cleaned)
     safe = re.sub(r"\s+", " ", safe).strip(" .-")
-    return safe or "FitGirl-Game"
+    return safe or "Game"
 
 
 def sanitize_windows_dir_name(title: str) -> str:
@@ -141,7 +138,7 @@ class WrapperAnalysis:
 
 @dataclass
 class InstallRequest:
-    """Parameters selected by the user for installing a FitGirl repack."""
+    """Parameters selected by the user for installing a repack."""
 
     repack_dir: str
     setup_exe: str
@@ -154,6 +151,7 @@ class InstallRequest:
     configure_controller: bool = True
     strip_overlay_preload: bool = False
     limit_installer_ram: bool = True
+    drive_root: str = ""  # Mount point to install to; empty means the normal Bottles folder
 
     def __post_init__(self) -> None:
         if not self.install_subdir_name:
@@ -186,6 +184,7 @@ class InstalledGame:
     controller_template_path: str = ""
     controller_autosave_dir: str = ""
     disk_usage_bytes: int = 0
+    uses_own_shortcut: bool = False  # Imported with a Steam shortcut the user made
     installed_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")
     )

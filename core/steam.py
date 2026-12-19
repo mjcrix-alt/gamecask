@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -86,6 +87,13 @@ def compute_non_steam_appids(shortcut_exe: str, app_name: str) -> tuple[int, int
     appid_32 = crc | 0x80000000
     appid_64 = (appid_32 << 32) | 0x02000000
     return appid_32, appid_64
+
+
+def replace_path_prefixes(text: str, paths: dict[str, str]) -> str:
+    """Replace whole folder paths in `text`, leaving names that merely start the same alone."""
+    for old, new in paths.items():
+        text = re.sub(re.escape(old) + r"""(?=$|[/"'\n])""", lambda _m: new, text)
+    return text
 
 
 class SteamManager:
@@ -305,6 +313,8 @@ class SteamManager:
         launch_spec: ShortcutLaunchSpec,
         icon_path: str = "",
         tags: list[str] | None = None,
+        backup: bool = True,
+        replaces_appid: int = 0,
     ) -> tuple[int, int, Path]:
         """Add or update a Non-Steam shortcut in `shortcuts.vdf` (creating `.bak` backup first).
 
@@ -313,8 +323,9 @@ class SteamManager:
         shortcuts_path = account.shortcuts_vdf_path
         shortcuts_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Always create shortcuts.vdf.bak before writing
-        create_bak_backup(shortcuts_path)
+        # `backup=False` is for a follow-up write, so the .bak keeps the original contents
+        if backup:
+            create_bak_backup(shortcuts_path)
 
         existing = self.load_shortcuts(shortcuts_path)
         entries: list[dict[str, Any]] = [
@@ -322,7 +333,7 @@ class SteamManager:
             if isinstance(v, dict)
         ]
 
-        tag_list = tags if tags is not None else ["FitGirl", "Bottles"]
+        tag_list = tags if tags is not None else ["GameCask", "Bottles"]
         tags_dict = {str(i): t for i, t in enumerate(tag_list)}
 
         new_entry: dict[str, Any] = {
@@ -351,7 +362,7 @@ class SteamManager:
         for idx, item in enumerate(entries):
             existing_appid = to_unsigned_uint32(int(item.get("appid", 0)))
             existing_name = str(item.get("AppName") or item.get("appname") or "")
-            if existing_appid == launch_spec.appid_32 or existing_name.lower() == app_name.lower():
+            if existing_appid in (launch_spec.appid_32, replaces_appid or launch_spec.appid_32) or existing_name.lower() == app_name.lower():
                 # Preserve LastPlayTime and existing custom tags
                 new_entry["LastPlayTime"] = int(item.get("LastPlayTime", 0))
                 entries[idx] = new_entry
@@ -364,6 +375,25 @@ class SteamManager:
         reindexed = {"shortcuts": {str(i): entry for i, entry in enumerate(entries)}}
         atomic_write_bytes(shortcuts_path, binary_dumps(reindexed))
         return launch_spec.appid_32, launch_spec.appid_64, shortcuts_path
+
+    def replace_paths(self, account: SteamAccount, paths: dict[str, str], *, dry_run: bool = False) -> bool:
+        """Point shortcuts at moved folders. They keep their AppID, so artwork and settings stay.
+
+        Returns whether any shortcut uses one of the old paths.
+        """
+        shortcuts = self.load_shortcuts(account.shortcuts_vdf_path)
+        changed = False
+        for item in shortcuts.values():
+            for key, value in item.items():
+                if isinstance(value, str):
+                    updated = replace_path_prefixes(value, paths)
+                    if updated != value:
+                        item[key] = updated
+                        changed = True
+        if changed and not dry_run:
+            create_bak_backup(account.shortcuts_vdf_path)
+            atomic_write_bytes(account.shortcuts_vdf_path, binary_dumps({"shortcuts": shortcuts}))
+        return changed
 
     def remove_non_steam_shortcut(
         self,

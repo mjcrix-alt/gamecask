@@ -16,6 +16,7 @@ from core.config import ConfigManager
 from core.models import LaunchPolicy
 from core.steam import SteamManager
 from core.steamgriddb import SteamGridDBClient, SteamGridDBError
+from ui.messages import plain_toast
 
 BACKEND_OPTIONS: list[tuple[str, str]] = [
     ("auto", "Auto-Detect (Native or Flatpak)"),
@@ -100,7 +101,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         # Group 2: Bottles & Repack Installer
         # --------------------------------------------------------------
         bottles_group = Adw.PreferencesGroup()
-        bottles_group.set_title("Bottles & Installer Engine")
+        bottles_group.set_title("Bottles &amp; Installer Engine")
         detected_desc = self._describe_detected_bottles()
         bottles_group.set_description(detected_desc)
         page.add(bottles_group)
@@ -141,7 +142,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         bottles_group.add(self.quicksfv_row)
 
         self.ram_limit_row = Adw.SwitchRow()
-        self.ram_limit_row.set_title("2 GB Safe Unpacker Mode (CLS.ini & Sync Guard)")
+        self.ram_limit_row.set_title("2 GB Safe Unpacker Mode (CLS.ini &amp; Sync Guard)")
         self.ram_limit_row.set_subtitle(
             "Automatically patches extracted CLS.ini/arc.ini and disables Wine fsync/SHM during unpacking so srep/xtool never crash or freeze"
         )
@@ -150,7 +151,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         bottles_group.add(self.ram_limit_row)
 
         self.deps_row = Adw.EntryRow()
-        self.deps_row.set_title("Baseline Bottle Dependencies")
+        self.deps_row.set_title("Extra Runtimes (only vcredist2022 is supported)")
         self.deps_row.set_text(", ".join(settings.baseline_dependencies))
         self.deps_row.connect("changed", self._on_any_changed)
         bottles_group.add(self.deps_row)
@@ -159,7 +160,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         # Group 3: Steam Integration & Controller Back Paddles
         # --------------------------------------------------------------
         steam_group = Adw.PreferencesGroup()
-        steam_group.set_title("Steam Shortcuts & Steam Controller Setup")
+        steam_group.set_title("Steam Shortcuts &amp; Steam Controller Setup")
         steam_group.set_description(
             "Configures shortcuts.vdf, keep-alive process tracking for Steam Input, and L4/L5/R4/R5 back paddles."
         )
@@ -189,9 +190,9 @@ class SettingsDialog(Adw.PreferencesDialog):
 
         policy_model = Gtk.StringList.new([label for _, label in LAUNCH_POLICY_OPTIONS])
         self.policy_row = Adw.ComboRow()
-        self.policy_row.set_title("Default Steam Launch & Tracking Method")
+        self.policy_row.set_title("Default Steam Launch &amp; Tracking Method")
         self.policy_row.set_subtitle(
-            "Automatically keeps Steam tracking alive & restarts stale wineserver so Steam Controller paddles work"
+            "Automatically keeps Steam tracking alive &amp; restarts stale wineserver so Steam Controller paddles work"
         )
         self.policy_row.set_model(policy_model)
         pol_idx = next(
@@ -212,7 +213,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         steam_group.add(self.controller_row)
 
         self.auto_restart_steam_row = Adw.SwitchRow()
-        self.auto_restart_steam_row.set_title("Auto-Close & Relaunch Steam on Shortcut Edits")
+        self.auto_restart_steam_row.set_title("Auto-Close &amp; Relaunch Steam on Shortcut Edits")
         self.auto_restart_steam_row.set_subtitle(
             "Gracefully closes Steam before editing shortcuts.vdf/localconfig.vdf, then relaunches Steam so changes apply immediately"
         )
@@ -259,7 +260,7 @@ class SettingsDialog(Adw.PreferencesDialog):
     def _on_verify_api_key(self, btn: Gtk.Button) -> None:
         key = self.api_key_row.get_text().strip()
         if not key:
-            self.add_toast(Adw.Toast.new("Enter a SteamGridDB API key first."))
+            self.add_toast(plain_toast("Enter a SteamGridDB API key first."))
             return
         btn.set_sensitive(False)
 
@@ -274,7 +275,7 @@ class SettingsDialog(Adw.PreferencesDialog):
 
             def _done() -> bool:
                 btn.set_sensitive(True)
-                self.add_toast(Adw.Toast.new(msg))
+                self.add_toast(plain_toast(msg))
                 return False
 
             GLib.idle_add(_done)

@@ -1,4 +1,4 @@
-"""FitGirl Repack Installer Engine (Mode A: Headless/Silent & Mode B: Virtual Desktop)
+"""Repack Installer Engine (Mode A: Headless/Silent & Mode B: Virtual Desktop)
 and post-install game executable scanner.
 """
 
@@ -116,7 +116,7 @@ def format_byte_size(num_bytes: float | int) -> str:
     return f"{val:.2f} TiB"
 
 
-# FitGirl's xtool/srep decompressors need several GB of free RAM for large archives.
+# xtool/srep decompressors need several GB of free RAM for large archives.
 LOW_MEMORY_BYTES = 2 * 1024**3
 RECOMMENDED_FREE_MEMORY_BYTES = 4 * 1024**3
 
@@ -148,8 +148,27 @@ def find_setup_exe(repack_dir: Path) -> Path | None:
     return None
 
 
+def find_finished_install_dirs(bottle_path: Path) -> list[Path]:
+    """Folders where Inno Setup completed: it writes `unins*.dat` there as its last step."""
+    drive_c = bottle_path / "drive_c"
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(drive_c):
+        current = Path(dirpath)
+        if any(re.fullmatch(r"unins\d+\.dat", f, re.IGNORECASE) for f in filenames):
+            found.append(current)
+            dirnames.clear()
+        elif len(current.relative_to(drive_c).parts) >= 4:
+            dirnames.clear()
+        dirnames[:] = sorted(d for d in dirnames if d.lower() not in ("windows", "users"))
+    return found
+
+
+def setup_finished(bottle_path: Path) -> bool:
+    return bool(find_finished_install_dirs(bottle_path))
+
+
 def estimate_unpacked_bytes(repack_dir: Path) -> int:
-    """Estimate target unpacked size from FitGirl `.bin` archives (~2.2x compressed repack size)."""
+    """Estimate target unpacked size from `.bin` archives (~2.2x compressed repack size)."""
     compressed = BottlesManager.compute_directory_size(repack_dir)
     if compressed <= 0:
         return 0
@@ -216,10 +235,12 @@ def scan_game_executables(
                 if any(pat.search(fname) for pat in EXCLUDED_EXE_PATTERNS):
                     continue
 
-                full_path = (current_dir / fname).resolve()
-                if full_path in seen_paths:
+                # Keep the path inside the Bottle: the Bottle may be a link to another drive
+                full_path = current_dir / fname
+                real_path = full_path.resolve()
+                if real_path in seen_paths:
                     continue
-                seen_paths.add(full_path)
+                seen_paths.add(real_path)
 
                 try:
                     size_bytes = full_path.stat().st_size
@@ -294,12 +315,12 @@ def scan_game_executables(
     return best, candidates
 
 
-def patch_fitgirl_cls_and_arc_ini(temp_dir: Path) -> list[Path]:
-    """Apply FitGirl's 2 GB RAM limiter & thread-cap settings to extracted `CLS.ini` / `arc.ini`
+def patch_cls_and_arc_ini(temp_dir: Path) -> list[Path]:
+    """Apply the 2 GB RAM limiter & thread-cap settings to extracted `CLS.ini` / `arc.ini`
     files inside an Inno Setup `is-*.tmp` directory.
 
     Why this is critical for silent (`/VERYSILENT`) installs under Wine:
-      - FitGirl's "Limit installer to 2 GB of RAM" checkbox is a custom Pascal `TNewCheckBox`
+      - The "Limit installer to 2 GB of RAM" checkbox is a custom Pascal `TNewCheckBox`
         that `/VERYSILENT` always leaves unchecked.
       - Unchecked `CLS.ini` uses `Memory=60%-2048m` (~6.5 GiB on 14-16 GiB PCs) and
         `MaxMemoryUsage=75%-10m` (~10.5 GiB). Inside 32-bit `setup.tmp`, `unarc.dll` / `CLS-*.dll`
@@ -348,7 +369,7 @@ def patch_fitgirl_cls_and_arc_ini(temp_dir: Path) -> list[Path]:
     return patched_files
 
 
-class _FitGirlClsPatcher:
+class _ClsIniPatcher:
     """High-frequency watcher that patches `Temp/is-*.tmp/CLS.ini` & `arc.ini` as soon as
     `setup.tmp` extracts them, before `ISDone.dll` launches `cls-*` / `srep` / `xtool`.
     """
@@ -374,7 +395,7 @@ class _FitGirlClsPatcher:
         while not self._stop.is_set():
             if users_dir.is_dir():
                 for tmp_sub in users_dir.glob("*/Temp/is-*.tmp"):
-                    for p in patch_fitgirl_cls_and_arc_ini(tmp_sub):
+                    for p in patch_cls_and_arc_ini(tmp_sub):
                         self._patched.add(p)
             # Poll every 50ms during startup, slowing slightly once already patched
             self._stop.wait(0.25 if self._patched else 0.05)
@@ -447,7 +468,7 @@ class _PulseAudioMuter:
         low = block.lower()
         return any(
             tok in low
-            for tok in ("setup.exe", "setup.tmp", ".tmp", "inno", "cls-", "fitgirl")
+            for tok in ("setup.exe", "setup.tmp", ".tmp", "inno", "cls-")
         )
 
 
@@ -601,25 +622,25 @@ class RepackInstaller:
 
         muter = _PulseAudioMuter()
         muter.start()
-        cls_patcher = _FitGirlClsPatcher(bottle_path) if limit_installer_ram else None
+        cls_patcher = _ClsIniPatcher(bottle_path) if limit_installer_ram else None
         if cls_patcher:
             cls_patcher.start()
 
         try:
             inno_flags = self.build_headless_inno_flags(windows_dir)
-            # bottles-cli joins positional args with `" ".join(...)` and passes them to
-            # `shell=True`, so shell-quote each flag to preserve backslashes and spaces.
-            quoted_inno_flags = [shlex.quote(flag) for flag in inno_flags]
+            # Older bottles-cli releases pass args to a shell unquoted; newer ones quote them.
+            if not self.bottles.cli_quotes_run_args():
+                inno_flags = [shlex.quote(flag) for flag in inno_flags]
             silent_env = {
                 "WINEDEBUG": "-all",
                 "WINEFSYNC": "0",
                 "WINEESYNC": "0",
                 "STAGING_SHARED_MEMORY": "0",
-                "PULSE_SINK": "fitgirl_null_muted_sink",
+                "PULSE_SINK": "gamecask_null_muted_sink",
                 **self._build_cpu_topology_env(),
             }
             cli_cmd = self.bottles.build_cli_command(
-                ["run", "-b", bottle_name, "-e", str(setup_exe), "--", *quoted_inno_flags],
+                ["run", "-b", bottle_name, "-e", str(setup_exe), "--", *inno_flags],
                 extra_ro_paths=[setup_exe.parent],
                 disable_wayland=bool(xvfb_bin),
                 extra_env=silent_env,
@@ -692,7 +713,7 @@ class RepackInstaller:
             block_redists=True,
             block_quicksfv=False,
         )
-        cls_patcher = _FitGirlClsPatcher(bottle_path) if limit_installer_ram else None
+        cls_patcher = _ClsIniPatcher(bottle_path) if limit_installer_ram else None
         if cls_patcher:
             cls_patcher.start()
         try:
@@ -735,7 +756,7 @@ class RepackInstaller:
 
     @staticmethod
     def _active_unpacker_tools(bottle_path: Path) -> list[str]:
-        """Return names of active FitGirl subcompressor processes (`cls-*`, `srep`, `xtool`, `lolz`)
+        """Return names of active subcompressor processes (`cls-*`, `srep`, `xtool`, `lolz`)
         running inside `bottle_path` so the UI shows live decompression activity even while
         blocks are buffered in RAM.
         """
@@ -806,7 +827,7 @@ class RepackInstaller:
         )
         self._active_proc = proc
 
-        # Drain stdout asynchronously so pipes never block long FitGirl extractions
+        # Drain stdout asynchronously so pipes never block long extractions
         output_tail: list[str] = []
 
         def _drain() -> None:
@@ -905,20 +926,11 @@ class RepackInstaller:
         drain_thread.join(timeout=2.0)
         self._active_proc = None
 
-        if not self._cancel_event.is_set() and proc.returncode not in (0, None):
-            # Note: Some Inno Setup installers return non-zero if post-install QuickSFV was blocked,
-            # so check whether game files were actually unpacked before raising an error.
-            unpacked_bytes = (
-                self.bottles.compute_directory_size(target_dir)
-                if target_dir.exists()
-                else max(
-                    0,
-                    self.bottles.compute_directory_size(bottle_path / "drive_c")
-                    - baseline_bottle_bytes,
-                )
+        # `bottles-cli run` exits 0 even when setup.exe fails, so check what setup left behind.
+        if not self._cancel_event.is_set() and not setup_finished(bottle_path):
+            tail_msg = "\n".join(output_tail[-10:])
+            raise InstallerError(
+                "Setup stopped before it finished, so the game is probably incomplete. "
+                f"Any unpacked files are still in {bottle_path}; delete that Bottle before "
+                f"retrying with the same name.\n{tail_msg}".strip()
             )
-            if unpacked_bytes < 5 * 1024 * 1024:
-                tail_msg = "\n".join(output_tail[-10:])
-                raise InstallerError(
-                    f"Installer exited with code {proc.returncode} and unpacked less than 5 MiB.\n{tail_msg}"
-                )

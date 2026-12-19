@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import shutil
 import signal
 import subprocess
@@ -21,7 +22,7 @@ from core.models import DEFAULT_BASELINE_DEPS
 
 FLATPAK_BOTTLES_ID = "com.usebottles.bottles"
 
-# Executables bundled in FitGirl repacks that we block during headless setup so they
+# Executables bundled in repacks that we block during headless setup so they
 # never override Bottles' clean dependencies or pop up interactive verification windows.
 HEADLESS_BLOCKED_EXES: tuple[str, ...] = (
     "winemenubuilder.exe",
@@ -64,6 +65,10 @@ class BottlesBackendInfo:
 
 class BottlesError(RuntimeError):
     """Raised when a Bottles CLI operation fails."""
+
+
+class BottleUnavailableError(BottlesError):
+    """Raised when a Bottle's files are on a drive that is not connected."""
 
 
 class BottlesManager:
@@ -417,12 +422,13 @@ class BottlesManager:
     # Bottle Listing & Path Lookup
     # ------------------------------------------------------------------
 
-    def list_bottles(self) -> dict[str, dict]:
-        """Return mapping of bottle Name -> bottle metadata dict from `bottles-cli -j list bottles`."""
+    def list_bottles(self, *, required: bool = False) -> dict[str, dict]:
+        """Return mapping of bottle Name -> bottle metadata dict from `bottles-cli -j list bottles`.
+
+        With `required`, raise if Bottles gives no usable answer instead of returning `{}`.
+        """
         proc = self._run_cli(["-j", "list", "bottles"], timeout=60, check=False)
         raw = (proc.stdout or "").strip()
-        if not raw:
-            return {}
         # Strip any leading GTK warning lines before JSON object
         brace_idx = raw.find("{")
         if brace_idx > 0:
@@ -433,6 +439,8 @@ class BottlesManager:
                 return parsed
         except json.JSONDecodeError:
             pass
+        if required:
+            raise BottlesError(f"Bottles could not list its Bottles:\n{(proc.stderr or raw).strip()[-400:]}")
         return {}
 
     def resolve_bottle_path(self, bottle_name: str) -> Path:
@@ -460,6 +468,58 @@ class BottlesManager:
             if matches:
                 return matches[-1]
         return candidates[0]
+
+    def bottle_exists(self, bottle_name: str) -> bool:
+        """True if a Bottle with this name, or a folder it would use, already exists."""
+        lowered = bottle_name.lower()
+        if any(name.lower() == lowered for name in self.list_bottles()):
+            return True
+        root = self.get_backend().bottles_root
+        if not root.is_dir():
+            return False
+        folders = {lowered, lowered.replace(" ", "-")}
+        return any(entry.name.lower() in folders for entry in root.iterdir())
+
+    def find_bottle_entry(self, bottle_path: Path) -> Path | None:
+        """The item in the Bottles folder for this Bottle: its folder, a link, or a placeholder."""
+        root = self.get_backend().bottles_root
+        if not root.is_dir():
+            return None
+        real = bottle_path.resolve()
+        for entry in root.iterdir():
+            if entry.name.startswith("."):
+                continue
+            if entry == bottle_path or entry.resolve() == real:
+                return entry
+            placeholder = entry / "placeholder.yml"
+            if placeholder.is_file():
+                m = re.search(r"(?m)^Path:\s*(.+?)\s*$", placeholder.read_text(encoding="utf-8"))
+                if m and Path(m.group(1).strip("'\"")).resolve() == real:
+                    return entry
+        return None
+
+    def cli_quotes_run_args(self) -> bool:
+        """Whether `bottles-cli run` shell-quotes program arguments itself.
+
+        Newer Bottles releases do; older ones join them with spaces, so the caller must quote.
+        Quoting twice would pass literal quote characters to the program.
+        """
+        backend = self.get_backend()
+        try:
+            if backend.is_flatpak:
+                location = subprocess.run(
+                    [backend.base_cmd[0], "info", "--show-location", FLATPAK_BOTTLES_ID],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=True,
+                ).stdout.strip()
+                cli = Path(location) / "files" / "bin" / "bottles-cli"
+            else:
+                cli = Path(backend.base_cmd[0])
+            return "serialize_arguments" in cli.read_text(encoding="utf-8", errors="replace")
+        except (OSError, subprocess.SubprocessError):
+            return backend.is_flatpak
 
     def resolve_actual_bottle_name(self, requested_name: str) -> str:
         """Return the exact Bottle Name registered in Bottles after creation."""
@@ -522,38 +582,6 @@ class BottlesManager:
     # ------------------------------------------------------------------
     # Dedicated Gaming Bottle Creation & Baseline Dependencies
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _build_gaming_recipe_yaml(dependencies: list[str]) -> str:
-        """Build a Bottles custom environment YAML recipe with DXVK, VKD3D, fsync, and baseline redists."""
-        # Keep only the essential DirectX / VC++ dependencies so bottle creation stays fast
-        # (avoiding redundant vcredist2015/2019 when vcredist2022 is present, and skipping slow font packs).
-        merged_deps: list[str] = []
-        has_vc2022 = any(d.strip().lower() == "vcredist2022" for d in dependencies)
-        for dep in dependencies:
-            dep_clean = dep.strip()
-            if not dep_clean or dep_clean in ("dxvk", "vkd3d"):
-                continue
-            if has_vc2022 and dep_clean.lower() in ("vcredist2015", "vcredist2019"):
-                continue
-            if dep_clean not in merged_deps:
-                merged_deps.append(dep_clean)
-
-        lines = [
-            "Runner: wine",
-            "Parameters:",
-            "    dxvk: true",
-            "    vkd3d: true",
-            "    dxvk_nvapi: true",
-            "    sync: fsync",
-            "    fsr: false",
-            "    discrete_gpu: true",
-            "    pulseaudio_latency: false",
-            "Installed_Dependencies:",
-        ]
-        for dep in merged_deps:
-            lines.append(f"    - {dep}")
-        return "\n".join(lines) + "\n"
 
     def _ensure_cached_vcredist(
         self,
@@ -828,7 +856,7 @@ class BottlesManager:
 
     def set_installer_safe_sync_mode(self, bottle_name: str, enabled: bool) -> None:
         """Temporarily switch a Gaming Bottle to server-side `wine` sync and disable
-        DXVK/VKD3D (`STAGING_SHARED_MEMORY=1`) while running FitGirl's `setup.exe`.
+        DXVK/VKD3D (`STAGING_SHARED_MEMORY=1`) while running the repack's `setup.exe`.
 
         Prevents 32-bit `setup.tmp` <-> 64-bit `cls-*_x64.exe` / `xtool.exe` pipe & event
         deadlocks under `WINEFSYNC=1` and `STAGING_SHARED_MEMORY=1`, then restores full
@@ -871,7 +899,7 @@ class BottlesManager:
 
         Because Bottles' `WineCommand` rebuilds `WINEDLLOVERRIDES` internally, setting
         Wine's `Drivers\\Audio = ""` (null audio driver) and `DllOverrides` in the Bottle's
-        registry guarantees zero FitGirl music plays even across child `setup.tmp` processes
+        registry guarantees zero installer music plays even across child `setup.tmp` processes
         and inside Flatpak Bottles.
 
         Returns a list of `(key, value)` pairs to delete once `setup.exe` exits.
@@ -942,30 +970,61 @@ class BottlesManager:
                 continue
         return total
 
+    @staticmethod
+    def _desktop_file_targets_bottle(desktop_file: Path, bottle_name: str) -> bool:
+        """True only if the launcher runs `bottles-cli ... -b <bottle_name>`."""
+        try:
+            text = desktop_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+        for line in text.splitlines():
+            if not line.startswith("Exec="):
+                continue
+            try:
+                args = shlex.split(line[len("Exec="):])
+            except ValueError:
+                continue
+            if not any("bottles" in arg for arg in args):
+                continue
+            for flag, value in zip(args, args[1:]):
+                if flag in ("-b", "--bottle") and value.replace("%%", "%") == bottle_name:
+                    return True
+        return False
+
     def delete_bottle(self, bottle_name: str, bottle_path: str | Path | None = None) -> None:
         """Completely terminate and remove an isolated Gaming Bottle and its prefix."""
         resolved = Path(bottle_path) if bottle_path else self.resolve_bottle_path(bottle_name)
         backend = self.get_backend()
 
         # Safety guard: only delete inside Bottles root or paths containing `bottle.yml`
-        is_valid_bottle = (
-            resolved.is_dir()
-            and (
-                (resolved / "bottle.yml").is_file()
-                or (resolved / "drive_c").is_dir()
-                or backend.bottles_root in resolved.parents
-            )
+        entry = self.find_bottle_entry(resolved)
+        if not resolved.exists():
+            if entry is not None:
+                raise BottleUnavailableError(
+                    f"The files for '{bottle_name}' are not available. Connect their drive and try again."
+                )
+            return
+        is_valid_bottle = resolved.is_dir() and (
+            (resolved / "bottle.yml").is_file()
+            or (resolved / "drive_c").is_dir()
+            or backend.bottles_root in resolved.parents
         )
         if not is_valid_bottle:
-            return
+            raise BottlesError(f"'{resolved}' does not look like a Bottle, so it was not deleted.")
 
         self.stop_bottle_wineserver(bottle_name, resolved)
 
         # Clean up any `.desktop` shortcuts Bottles may have written
         apps_dir = Path.home() / ".local" / "share" / "applications"
         if apps_dir.is_dir():
-            prefix_slug = bottle_name.replace(" ", "-")
-            for desktop_file in apps_dir.glob(f"*{prefix_slug}*.desktop"):
-                desktop_file.unlink(missing_ok=True)
+            for desktop_file in apps_dir.glob("*.desktop"):
+                if self._desktop_file_targets_bottle(desktop_file, bottle_name):
+                    desktop_file.unlink(missing_ok=True)
 
-        shutil.rmtree(resolved, ignore_errors=False)
+        # The entry in the Bottles folder may be a link or placeholder for files on another drive
+        shutil.rmtree(resolved.resolve())
+        if entry is not None and os.path.lexists(entry):
+            if entry.is_symlink():
+                entry.unlink()
+            else:
+                shutil.rmtree(entry)

@@ -1,4 +1,4 @@
-"""FitGirl Repack Installation Wizard (`Adw.Dialog`) supporting Mode A (Headless / Silent)
+"""Repack Installation Wizard (`Adw.Dialog`) supporting Mode A (Headless / Silent)
 and Mode B (Manual 1280x720 Virtual Desktop), real-time disk growth progress, and `.exe` override.
 """
 
@@ -18,6 +18,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from core.installer import (
     RECOMMENDED_FREE_MEMORY_BYTES,
     InstallProgress,
+    estimate_unpacked_bytes,
     find_setup_exe,
     format_byte_size,
     read_memory_status,
@@ -33,12 +34,13 @@ from core.models import (
 )
 from core.pipeline import GamePipeline
 from core.steam import SteamManager
+from ui.messages import plain_toast
 from ui.settings_dialog import LAUNCH_POLICY_OPTIONS
 
 STAGE_TITLES: tuple[str, ...] = (
     "1. Creating Isolated Gaming Bottle",
     "2. Installing Baseline VC++ & DirectX Dependencies",
-    "3. Extracting FitGirl Repack",
+    "3. Extracting Repack",
     "4. Configuring Steam, Keep-Alive Wrapper, Artwork & Paddles",
 )
 
@@ -56,13 +58,14 @@ class InstallRepackDialog(Adw.Dialog):
         on_state_changed: Callable[[bool, str], None] | None = None,
     ) -> None:
         super().__init__()
-        self.set_title("Install FitGirl Repack")
+        self.set_title("Install Repack")
         self.set_content_width(660)
         self.set_content_height(640)
         self.set_can_close(True)
 
         self._parent_win = parent
         self.pipeline = pipeline
+        self._estimated_bytes = 0
         self.on_completed = on_completed
         self.on_background_progress = on_background_progress
         self.on_state_changed = on_state_changed
@@ -136,9 +139,9 @@ class InstallRepackDialog(Adw.Dialog):
 
         # 1. Repack Folder Selection
         folder_group = Adw.PreferencesGroup()
-        folder_group.set_title("Repack Source & Isolated Bottle")
+        folder_group.set_title("Repack Source &amp; Isolated Bottle")
         folder_group.set_description(
-            "Select the FitGirl repack directory containing setup.exe. A dedicated Gaming Bottle will be created so prefixes never conflict."
+            "Select the repack directory containing setup.exe. A dedicated Gaming Bottle will be created so prefixes never conflict."
         )
         box.append(folder_group)
 
@@ -161,6 +164,17 @@ class InstallRepackDialog(Adw.Dialog):
         self.bottle_row.set_title("Isolated Gaming Bottle Name")
         folder_group.add(self.bottle_row)
 
+        self._drives = self.pipeline.list_drives()
+        self.drive_row = Adw.ComboRow()
+        self.drive_row.set_title("Install To")
+        self.drive_row.set_model(
+            Gtk.StringList.new(
+                [f"{d.label} ({format_byte_size(d.free_bytes)} free)" for d in self._drives]
+            )
+        )
+        self.drive_row.connect("notify::selected", self._update_space_hint)
+        folder_group.add(self.drive_row)
+
         # 2. Two Installation Modes (Mode A vs Mode B)
         mode_group = Adw.PreferencesGroup()
         mode_group.set_title("Installation Mode")
@@ -176,7 +190,7 @@ class InstallRepackDialog(Adw.Dialog):
         mode_a_row = Adw.ActionRow()
         mode_a_row.set_title("Mode A: Headless / Silent Install (Recommended)")
         mode_a_row.set_subtitle(
-            "Hides installer GUI via xvfb-run, mutes FitGirl installer music, skips bundled VC++/DirectX redists, and unpacks silently to C:\\Games\\<GameName>"
+            "Hides installer GUI via xvfb-run, mutes installer music, skips bundled VC++/DirectX redists, and unpacks silently to C:\\Games\\&lt;GameName&gt;"
         )
         mode_a_row.add_prefix(self.mode_a_check)
         mode_a_row.set_activatable_widget(self.mode_a_check)
@@ -194,20 +208,20 @@ class InstallRepackDialog(Adw.Dialog):
         mode_group.add(mode_b_row)
 
         self.ram_limit_switch = Adw.SwitchRow()
-        self.ram_limit_switch.set_title("Enable FitGirl 2 GB RAM & Thread Limiter")
+        self.ram_limit_switch.set_title("Enable 2 GB RAM &amp; Thread Limiter")
         self.ram_limit_switch.set_subtitle(
-            "Automatically patches CLS.ini/arc.ini & uses safe Wine sync during unpack so srep/xtool never freeze at 5%"
+            "Automatically patches CLS.ini/arc.ini &amp; uses safe Wine sync during unpack so srep/xtool never freeze at 5%"
         )
         self.ram_limit_switch.set_active(settings.limit_installer_ram)
         mode_group.add(self.ram_limit_switch)
 
         # 3. Steam, Keep-Alive Wrapper, Artwork & Back Paddles
         steam_group = Adw.PreferencesGroup()
-        steam_group.set_title("Steam & Controller Automation")
+        steam_group.set_title("Steam &amp; Controller Automation")
         box.append(steam_group)
 
         self.policy_row = Adw.ComboRow()
-        self.policy_row.set_title("Steam Process Tracking & Launch Method")
+        self.policy_row.set_title("Steam Process Tracking &amp; Launch Method")
         self.policy_row.set_subtitle(
             "Auto-applies keep-alive + fresh wineserver script for Unreal Shipping / launcher games so Steam Controller stays active"
         )
@@ -407,7 +421,7 @@ class InstallRepackDialog(Adw.Dialog):
 
     def _on_pick_folder(self, *_args: object) -> None:
         dlg = Gtk.FileDialog()
-        dlg.set_title("Select FitGirl Repack Folder (containing setup.exe)")
+        dlg.set_title("Select Repack Folder (containing setup.exe)")
 
         def _chosen(d: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
             try:
@@ -423,7 +437,7 @@ class InstallRepackDialog(Adw.Dialog):
         setup = find_setup_exe(folder)
         if not setup:
             self.toast_overlay.add_toast(
-                Adw.Toast.new(f"No setup.exe found in '{folder.name}'. Pick the repack folder containing setup.exe.")
+                plain_toast(f"No setup.exe found in '{folder.name}'. Pick the repack folder containing setup.exe.")
             )
             self._repack_dir = None
             self._setup_exe = None
@@ -432,12 +446,23 @@ class InstallRepackDialog(Adw.Dialog):
 
         self._repack_dir = folder
         self._setup_exe = setup
-        self.folder_row.set_subtitle(str(folder))
+        self.folder_row.set_subtitle(GLib.markup_escape_text(str(folder)))
 
         cleaned = clean_game_title(folder.name)
         self.title_row.set_text(cleaned)
         self.bottle_row.set_text(sanitize_bottle_name(cleaned))
+        self._estimated_bytes = estimate_unpacked_bytes(folder)
+        self._update_space_hint()
         self.start_btn.set_sensitive(True)
+
+    def _update_space_hint(self, *_args: object) -> None:
+        if not self._estimated_bytes:
+            return
+        drive = self._drives[self.drive_row.get_selected()]
+        hint = f"Needs very roughly {format_byte_size(self._estimated_bytes)}"
+        if drive.free_bytes < self._estimated_bytes:
+            hint += ", so this drive may not have enough space"
+        self.drive_row.set_subtitle(hint)
 
     def _on_title_edited(self, entry: Adw.EntryRow) -> None:
         txt = entry.get_text().strip()
@@ -549,7 +574,7 @@ class InstallRepackDialog(Adw.Dialog):
                 "Low Free Memory",
                 f"Only {format_byte_size(mem_avail)} of RAM is free "
                 f"({format_byte_size(swap_used)} of swap already in use).\n\n"
-                "FitGirl repacks decompress large archives in RAM. With this little free memory "
+                "Repacks decompress large archives in RAM. With this little free memory "
                 "the extraction can slow to a crawl or appear frozen.\n\n"
                 "Close browsers and other heavy apps before installing for best results.",
             )
@@ -588,6 +613,7 @@ class InstallRepackDialog(Adw.Dialog):
             download_artwork=self.artwork_row.get_active(),
             configure_controller=self.paddles_row.get_active(),
             limit_installer_ram=self.ram_limit_switch.get_active(),
+            drive_root=self._drives[self.drive_row.get_selected()].key,
         )
 
         self._running = True
@@ -637,7 +663,7 @@ class InstallRepackDialog(Adw.Dialog):
         self.set_can_close(True)
         self.cancel_btn.set_sensitive(True)
         self.stack.set_visible_child_name("config")
-        self.toast_overlay.add_toast(Adw.Toast.new(error_msg))
+        self.toast_overlay.add_toast(plain_toast(error_msg))
         if self.on_state_changed:
             self.on_state_changed(False, error_msg)
         return False
@@ -683,7 +709,7 @@ class InstallRepackDialog(Adw.Dialog):
             0,
         )
         self.done_exe_combo.set_selected(sel_idx)
-        self._done_browse_row.set_subtitle(installed.exe_path)
+        self._done_browse_row.set_subtitle(GLib.markup_escape_text(installed.exe_path))
         self._updating_exe_combo = False
 
         self.stack.set_visible_child_name("done")
@@ -732,12 +758,12 @@ class InstallRepackDialog(Adw.Dialog):
 
             def _done() -> bool:
                 if err:
-                    self.toast_overlay.add_toast(Adw.Toast.new(f"Override failed: {err}"))
+                    self.toast_overlay.add_toast(plain_toast(f"Override failed: {err}"))
                 else:
                     self._installed_game = updated
-                    self._done_browse_row.set_subtitle(updated.exe_path)
+                    self._done_browse_row.set_subtitle(GLib.markup_escape_text(updated.exe_path))
                     self.toast_overlay.add_toast(
-                        Adw.Toast.new(f"Updated executable to '{new_exe.name}'.")
+                        plain_toast(f"Updated executable to '{new_exe.name}'.")
                     )
                     self.on_completed(updated)
                 return False
@@ -753,4 +779,4 @@ class InstallRepackDialog(Adw.Dialog):
             SteamManager.launch_via_steam(self._installed_game.appid_64)
             self.close()
         except Exception as exc:
-            self.toast_overlay.add_toast(Adw.Toast.new(str(exc)))
+            self.toast_overlay.add_toast(plain_toast(str(exc)))

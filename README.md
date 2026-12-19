@@ -1,6 +1,6 @@
 # GameCask (GTK4 + libadwaita)
 
-A native Fedora Linux desktop application built with **Python 3**, **GTK4**, and **libadwaita** that automates installing, configuring, and managing FitGirl repack games through **Bottles** and **Steam** — with automatic SteamGridDB artwork, Steam Controller L4/L5/R4/R5 back-paddle pre-mapping, and automatic keep-alive process tracking so Steam Input never drops out.
+A native Fedora Linux desktop application built with **Python 3**, **GTK4**, and **libadwaita** that automates installing, configuring, and managing repacked games through **Bottles** and **Steam** — with automatic SteamGridDB artwork, Steam Controller L4/L5/R4/R5 back-paddle pre-mapping, and automatic keep-alive process tracking so Steam Input never drops out.
 
 ---
 
@@ -9,13 +9,13 @@ A native Fedora Linux desktop application built with **Python 3**, **GTK4**, and
 1. **Isolated Gaming Bottles & Baseline Dependencies (`core/bottles.py`)**
    - Automatically detects both native `bottles-cli` (`/usr/bin/bottles-cli`) and Flatpak Bottles (`flatpak run --command=bottles-cli com.usebottles.bottles`).
    - Creates a dedicated **Gaming Bottle** per game named after the cleaned game title so Wine prefixes never conflict and uninstalling a game later is 100% clean.
-   - Pre-installs baseline dependencies (`vcredist2015`, `vcredist2019`, `vcredist2022`, `d3dx9`, `d3dcompiler_43`, `d3dcompiler_47`) and activates Bottles' built-in **DXVK** & **VKD3D** runtimes while blocking bundled FitGirl VC++/DirectX/.NET redistributable installers.
+   - Pre-installs the Microsoft VC++ 2015-2022 runtime (`vcredist2022`), alongside the `d3dx9`, `d3dcompiler_43` and `d3dcompiler_47` that Bottles adds to Gaming Bottles, and activates Bottles' built-in **DXVK** & **VKD3D** runtimes while blocking bundled VC++/DirectX/.NET redistributable installers.
 
 2. **Two Installation Modes (`core/installer.py`)**
    - **Mode A — Headless / Silent Install (Default)**:
      - Runs `setup.exe` with Inno Setup silent flags (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOICONS /DIR="C:\Games\<GameName>" /TASKS="!desktopicon,!quicklaunchicon,!directx,!vcredist,!dotnet,!redist"`).
-     - Wraps execution inside an isolated virtual X11 framebuffer (`xvfb-run`) and mutes Wine installer audio via multi-layer guards (temporary Wine null audio driver registry override + PipeWire/PulseAudio `pactl` sink-input muter) so **zero windows pop up** and **zero FitGirl installer music plays**.
-     - **2 GB Safe Unpacker Mode (Prevents 5% `srep` / `xtool` Freeze)**: Automatically patches extracted `Temp/is-*.tmp/CLS.ini` (`Memory=512m`, `MaxMemoryUsage=1024m`, `MaxThreadsUsage=50%`) and `arc.ini` (`t50p`) on startup — applying FitGirl's 2 GB RAM limiter even in `/VERYSILENT` mode where custom Pascal checkboxes can't be ticked — and temporarily disables Wine `fsync` & `STAGING_SHARED_MEMORY` during unpacking so 32-bit `setup.tmp` / `CLS-srep` never crashes or deadlocks pipes, restoring full `fsync` + `DXVK` + `VKD3D` once `setup.exe` exits.
+     - Wraps execution inside an isolated virtual X11 framebuffer (`xvfb-run`) and mutes Wine installer audio via multi-layer guards (temporary Wine null audio driver registry override + PipeWire/PulseAudio `pactl` sink-input muter) so **zero windows pop up** and **zero installer music plays**.
+     - **2 GB Safe Unpacker Mode (Prevents 5% `srep` / `xtool` Freeze)**: Automatically patches extracted `Temp/is-*.tmp/CLS.ini` (`Memory=512m`, `MaxMemoryUsage=1024m`, `MaxThreadsUsage=50%`) and `arc.ini` (`t50p`) on startup — applying the 2 GB RAM limiter even in `/VERYSILENT` mode where custom Pascal checkboxes can't be ticked — and temporarily disables Wine `fsync` & `STAGING_SHARED_MEMORY` during unpacking so 32-bit `setup.tmp` / `CLS-srep` never crashes or deadlocks pipes, restoring full `fsync` + `DXVK` + `VKD3D` once `setup.exe` exits.
      - Displays dual progress bars (overall + current step), a 4-stage checklist, active decompressor status (`cls-magic2`, `srep`, `xtool`), and live disk-size growth + unpack speed (`GiB unpacked • MiB/s`).
    - **Mode B — Manual Install (Virtual Desktop)**:
      - Temporarily enables a `1280x720` contained Wine Virtual Desktop so you can manually choose language/bonus packs, then automatically disables Virtual Desktop mode once `setup.exe` exits.
@@ -48,6 +48,11 @@ A native Fedora Linux desktop application built with **Python 3**, **GTK4**, and
    - **Launch** button invokes `steam://rungameid/<64bit_appid>` so Steam Input and Steam Overlay hook properly.
    - **Uninstall** confirmation completely deletes the isolated Gaming Bottle, removes the shortcut from `shortcuts.vdf`, deletes matching artwork from `config/grid/`, and removes generated wrapper/controller files.
 
+7. **Import, Drives & Storage (`core/importer.py`, `core/storage.py`)**
+   - **Import** finds finished repack installs already in Bottles. Games you added to Steam yourself keep that shortcut; games started by a custom script are left out.
+   - **Install To** picks the drive for a new game. Drives need a Linux filesystem such as ext4 or btrfs.
+   - **Storage** shows the space used on each drive and by each game, and moves games between drives. A move copies the Bottle, checks the copy, then deletes the original. A link stays in the Bottles folder so existing paths keep working.
+
 ---
 
 ## Project Structure
@@ -59,7 +64,7 @@ gamecask/
 ├── install-fedora-deps.sh       # Fedora dnf + pip setup script
 ├── gamecask.desktop
 ├── core/
-│   ├── models.py                # Dataclasses & FitGirl title sanitizer
+│   ├── models.py                # Dataclasses & repack title sanitizer
 │   ├── config.py                # Persistent settings & library JSON store
 │   ├── vdf_compat.py            # Python `vdf` wrapper + pure-Python binary/text VDF fallback
 │   ├── bottles.py               # Native & Flatpak bottles-cli manager
@@ -74,6 +79,9 @@ gamecask/
 │   ├── window.py                # Main Library window
 │   ├── game_card.py             # Game card & .exe override/reconfigure dialog
 │   ├── install_dialog.py        # Repack install wizard & real-time disk growth progress UI
+│   ├── import_dialog.py         # Import From Bottles dialog
+│   ├── storage_dialog.py        # Storage manager & Move dialog
+│   ├── messages.py              # Toast & error helpers
 │   └── settings_dialog.py       # Preferences dialog
 └── tests/
     └── test_core.py             # Automated unit & integration test suite

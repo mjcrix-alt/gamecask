@@ -8,7 +8,6 @@
 
 .cover-frame {
     border-radius: 10px;
-    overflow: hidden;
     background: linear-gradient(145deg, alpha(@accent_bg_color, 0.28), alpha(@card_bg_color, 0.95));
     border: 1px solid alpha(@borders, 0.5);
 }
