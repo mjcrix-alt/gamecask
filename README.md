@@ -49,7 +49,7 @@ A native Fedora Linux desktop application built with **Python 3**, **GTK4**, and
    - **Uninstall** confirmation completely deletes the isolated Gaming Bottle, removes the shortcut from `shortcuts.vdf`, deletes matching artwork from `config/grid/`, and removes generated wrapper/controller files.
 
 7. **Import, Drives & Storage (`core/importer.py`, `core/storage.py`)**
-   - **Import** finds finished repack installs already in Bottles. Games you added to Steam yourself keep that shortcut; games started by a custom script are left out.
+   - **Import** finds finished repack installs already in Bottles. Games you added to Steam yourself keep that shortcut; games started by a custom script are left out. You can choose to start them through Bottles instead, which also copies their saves into the Bottle.
    - **Install To** picks the drive for a new game. Drives need a Linux filesystem such as ext4 or btrfs.
    - **Storage** shows the space used on each drive and by each game, and moves games between drives. A move copies the Bottle, checks the copy, then deletes the original. A link stays in the Bottles folder so existing paths keep working.
 

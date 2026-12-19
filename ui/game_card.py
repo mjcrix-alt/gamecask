@@ -10,11 +10,12 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gio, GLib, GObject, Gtk, Pango
 
 from core.installer import format_byte_size, scan_game_executables
 from core.models import ExeCandidate, InstalledGame, LaunchPolicy
 from core.pipeline import GamePipeline
+from ui.messages import show_error
 from ui.settings_dialog import LAUNCH_POLICY_OPTIONS
 
 
@@ -27,6 +28,7 @@ class GameCard(Gtk.Box):
         on_launch: Callable[[InstalledGame], None],
         on_configure: Callable[[InstalledGame], None],
         on_delete: Callable[[InstalledGame], None],
+        shares_with: list[str] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.game = game
@@ -82,12 +84,13 @@ class GameCard(Gtk.Box):
         self.append(title_lbl)
 
         meta_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        bottle_lbl = Gtk.Label(label=f"Bottle: {game.bottle_name}")
+        shared = f" (shared with {', '.join(shares_with)})" if shares_with else ""
+        bottle_lbl = Gtk.Label(label=f"Bottle: {game.bottle_name}{shared}")
         bottle_lbl.set_halign(Gtk.Align.START)
         bottle_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         bottle_lbl.add_css_class("caption")
         bottle_lbl.add_css_class("dim-label")
-        bottle_lbl.set_tooltip_text(game.bottle_path)
+        bottle_lbl.set_tooltip_text(f"{game.bottle_path}{shared}")
         meta_box.append(bottle_lbl)
 
         size_str = format_byte_size(game.disk_usage_bytes) if game.disk_usage_bytes > 0 else "Size unknown"
@@ -186,6 +189,9 @@ class ReconfigureGameDialog(Adw.Dialog):
             preferred_game_dir=install_dir if (install_dir and install_dir.is_dir()) else None,
             game_title=game.title,
         )
+        # In a shared Bottle the scan can also return another game's programs
+        if install_dir is not None:
+            self._candidates = [c for c in self._candidates if Path(c.path).is_relative_to(install_dir)]
         # Ensure current exe is always in the list
         current_exe = Path(game.exe_path)
         if all(Path(c.path) != current_exe for c in self._candidates) and game.exe_path:
@@ -228,11 +234,6 @@ class ReconfigureGameDialog(Adw.Dialog):
             f"Bottle: {GLib.markup_escape_text(self.game.bottle_name)} • AppID: {self.game.appid_32}"
         )
         box.append(exe_group)
-        if self.game.uses_own_shortcut:
-            exe_group.set_description(
-                "This game uses the Steam shortcut you made yourself. Applying changes here replaces "
-                "it with one that starts the game through Bottles."
-            )
 
         labels = [
             f"{c.rel_path} ({format_byte_size(c.size_bytes)})"
@@ -297,6 +298,24 @@ class ReconfigureGameDialog(Adw.Dialog):
         self.refresh_art_switch.set_active(False)
         wrap_group.add(self.refresh_art_switch)
 
+        self.replace_switch = Adw.SwitchRow(active=not self.game.uses_own_shortcut)
+        if self.game.uses_own_shortcut:
+            own_group = Adw.PreferencesGroup(
+                title="Your Steam Shortcut",
+                description="This game starts with the Steam shortcut you made. Downloading artwork does not change it.",
+            )
+            self.replace_switch.set_title("Start through Bottles instead")
+            self.replace_switch.set_subtitle(
+                "Replaces your shortcut and copies your saves into the Bottle. Steam's copy of the saves is kept."
+            )
+            own_group.add(self.replace_switch)
+            box.prepend(own_group)
+            # These only apply to shortcuts made by GameCask
+            for widget in (exe_group, self.policy_combo, self.strip_overlay_switch):
+                self.replace_switch.bind_property(
+                    "active", widget, "sensitive", GObject.BindingFlags.SYNC_CREATE
+                )
+
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_vexpand(True)
         scrolled.set_child(clamp)
@@ -343,6 +362,7 @@ class ReconfigureGameDialog(Adw.Dialog):
         strip_overlay = self.strip_overlay_switch.get_active()
         refresh_art = self.refresh_art_switch.get_active()
         target_exe = self._custom_exe_path
+        replace_own = self.replace_switch.get_active()
 
         def _worker() -> None:
             try:
@@ -352,6 +372,7 @@ class ReconfigureGameDialog(Adw.Dialog):
                     launch_policy=policy,
                     strip_overlay_preload=strip_overlay,
                     refresh_artwork=refresh_art,
+                    replace_own_shortcut=replace_own,
                 )
                 err = ""
             except Exception as exc:
@@ -361,9 +382,9 @@ class ReconfigureGameDialog(Adw.Dialog):
             def _finish() -> bool:
                 self._save_btn.set_sensitive(True)
                 if err:
-                    self.on_updated(self.game, f"Update failed: {err}")
+                    show_error(self, "Not Updated", err)
                 else:
-                    self.on_updated(updated, f"Updated '{updated.title}' Steam shortcut & controller layout.")
+                    self.on_updated(updated, f"Updated '{updated.title}'.")
                     self.close()
                 return False
 

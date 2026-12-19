@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import shutil
+import time
 from typing import Callable
 
 from core.bottles import BottlesError, BottlesManager, BottleUnavailableError
@@ -27,9 +28,10 @@ from core.models import (
     InstallRequest,
     LaunchPolicy,
 )
+from core.saves import copy_saves
 from core.steam import SteamManager, replace_path_prefixes
 from core.steamgriddb import SteamGridDBClient, delete_grid_artwork
-from core.storage import Drive, StorageError, list_drives, move_bottle
+from core.storage import Drive, StorageError, list_drives, move_bottle, processes_using
 from core.vdf_compat import atomic_write_text, to_unsigned_uint32
 
 
@@ -245,7 +247,11 @@ class GamePipeline:
         wrapper_path: Path | None = None
         launch_exe = Path(analysis.launch_exe) if analysis.needs_wrapper else selected_exe
         if analysis.needs_wrapper:
+            neighbours = self._other_games(
+                InstalledGame(id=existing_game_id or "", bottle_path=str(bottle_path), exe_path=str(selected_exe))
+            )
             wrapper_path = generate_steam_launch_wrapper(
+                other_game_folders=list(neighbours.values()),
                 game_title=request.game_title,
                 bottle_name=bottle_name,
                 bottle_path=bottle_path,
@@ -396,9 +402,7 @@ class GamePipeline:
                     )
                 SteamManager.relaunch_steam()
 
-        # 5. Measure total Bottle prefix disk usage & persist in library
-        disk_bytes = bottles.compute_directory_size(bottle_path)
-
+        # 5. Save the game, with its size, in the library
         record = InstalledGame(
             title=request.game_title,
             bottle_name=bottle_name,
@@ -420,8 +424,8 @@ class GamePipeline:
             logo_path=logo_path,
             controller_template_path=controller_template_str,
             controller_autosave_dir=controller_autosave_str,
-            disk_usage_bytes=disk_bytes,
         )
+        record.disk_usage_bytes = self.game_size(record)
         if existing_game_id:
             record.id = existing_game_id
 
@@ -452,8 +456,20 @@ class GamePipeline:
         launch_policy: LaunchPolicy | None = None,
         strip_overlay_preload: bool | None = None,
         refresh_artwork: bool = False,
+        replace_own_shortcut: bool = False,
     ) -> InstalledGame:
-        """Update an existing installed game's executable, launch wrapper, controller, or artwork."""
+        """Update an existing installed game's executable, launch wrapper, controller, or artwork.
+
+        A game with the user's own Steam shortcut only gets new artwork, unless
+        `replace_own_shortcut` is set. Then its saves are copied to the Bottle first.
+        """
+        if game.uses_own_shortcut:
+            if not replace_own_shortcut:
+                if refresh_artwork:
+                    self._refresh_artwork(game)
+                return game
+            self._bring_saves(game)
+
         bottle_path = Path(game.bottle_path)
         install_dir = Path(game.install_dir) if game.install_dir else (bottle_path / "drive_c" / "Games")
         exe_path = new_exe_path or Path(game.exe_path)
@@ -472,6 +488,9 @@ class GamePipeline:
             preferred_game_dir=install_dir if install_dir.is_dir() else None,
             game_title=game.title,
         )
+
+        # In a shared Bottle the scan can also return another game's programs
+        candidates = [c for c in candidates if Path(c.path).is_relative_to(install_dir)]
 
         old_appid = game.appid_32
         old_wrapper = Path(game.wrapper_script_path) if game.wrapper_script_path else None
@@ -516,6 +535,33 @@ class GamePipeline:
             self.config.upsert_game(updated)
 
         return updated
+
+    def _refresh_artwork(self, game: InstalledGame) -> None:
+        """Download artwork for a game without changing its Steam shortcut."""
+        key = self.config.settings.steamgriddb_api_key.strip()
+        if not key:
+            raise RuntimeError("Add a SteamGridDB API key in Preferences to download artwork.")
+        steam = self.make_steam_manager()
+        steam.configured_user_id = game.steam_user_id or steam.configured_user_id
+        account = steam.resolve_account(steam.detect_steam_dir())
+        bundle = SteamGridDBClient(key).download_all_artwork(
+            cleaned_title=game.title, appid_32=game.appid_32, grid_dir=account.grid_dir
+        )
+        game.cover_vertical_path = bundle.vertical_cover or game.cover_vertical_path
+        game.cover_horizontal_path = bundle.horizontal_grid or game.cover_horizontal_path
+        game.hero_path = bundle.hero_banner or game.hero_path
+        game.logo_path = bundle.game_logo or game.logo_path
+        self.config.upsert_game(game)
+
+    def _bring_saves(self, game: InstalledGame) -> int:
+        """Copy saves from the folder Steam made for the user's shortcut. Steam's copy stays."""
+        steam_dir = self.make_steam_manager().detect_steam_dir()
+        prefix = steam_dir / "steamapps" / "compatdata" / str(game.appid_32) / "pfx"
+        bottle = Path(game.bottle_path)
+        if processes_using([prefix, prefix.resolve(), bottle, bottle.resolve()]):
+            raise RuntimeError(f"Close '{game.title}' and anything else in its Bottle first.")
+        backup = self.config.data_dir / "save-backups" / f"{game.appid_32}-{time.strftime('%Y%m%d-%H%M%S')}"
+        return copy_saves(prefix, bottle, backup, shared_bottle=bool(self.other_games_in_bottle(game)))
 
     # ------------------------------------------------------------------
     # Clean Uninstall (Bottle + Shortcut + Grid Artwork + Wrapper + Controller)
@@ -597,11 +643,31 @@ class GamePipeline:
         return next((f for f in folders if exe.resolve().is_relative_to(f.resolve())), None)
 
     def other_games_in_bottle(self, game: InstalledGame) -> list[str]:
-        """Names of other finished installs sharing this game's Bottle."""
+        """Names of other games sharing this game's Bottle, whether or not they are in the library."""
+        return list(self._other_games(game))
+
+    def _other_games(self, game: InstalledGame) -> dict[str, Path]:
+        """Other games in the same Bottle, as `{name: folder}`."""
         if not game.bottle_path:
-            return []
+            return {}
+        bottle = Path(game.bottle_path)
         own = self._install_folder(game)
-        return [f.name for f in find_finished_install_dirs(Path(game.bottle_path)) if f != own]
+        folders = [f for f in find_finished_install_dirs(bottle) if f != own]
+        others = {f.name: f for f in folders}
+        for other in self.config.games:
+            if (
+                other.id == game.id
+                or other.exe_path == game.exe_path
+                or not other.bottle_path
+                or Path(other.bottle_path).resolve() != bottle.resolve()
+            ):
+                continue
+            exe = Path(other.exe_path)
+            folder = next((f for f in folders if exe.is_relative_to(f)), None)
+            if folder is not None:
+                others.pop(folder.name, None)
+            others[other.title] = folder or exe.parent
+        return others
 
     def _delete_one_game(self, game: InstalledGame) -> None:
         folder = self._install_folder(game)
@@ -653,15 +719,20 @@ class GamePipeline:
         self,
         candidates: list[ImportCandidate],
         on_status: Callable[[str], None] | None = None,
+        *,
+        replace_own_shortcuts: bool = False,
     ) -> tuple[int, list[str]]:
         """Add games to the library. Existing Steam shortcuts are used as they are; games
         without one get a GameCask shortcut. Returns how many were added, and any errors.
+
+        With `replace_own_shortcuts`, games with their own shortcut are switched to start
+        through Bottles, and their saves are copied there.
         """
         steam = self.make_steam_manager()
         account = steam.resolve_account(steam.detect_steam_dir())
         added = 0
         errors: list[str] = []
-        needs_shortcut = any(c.shortcut is None for c in candidates)
+        needs_shortcut = replace_own_shortcuts or any(c.shortcut is None for c in candidates)
         # Close Steam once for the whole batch instead of once per game
         restart_steam = False
         if needs_shortcut and self.config.settings.auto_restart_steam and SteamManager.is_steam_running():
@@ -674,8 +745,13 @@ class GamePipeline:
                     if cand.shortcut is None:
                         self._import_with_new_shortcut(cand)
                     else:
-                        self._import_with_own_shortcut(cand, account)
+                        record = self._import_with_own_shortcut(cand, account)
                     added += 1
+                    if cand.shortcut is not None and replace_own_shortcuts and record.uses_own_shortcut:
+                        try:
+                            self.reconfigure_game(record, replace_own_shortcut=True)
+                        except Exception as exc:
+                            errors.append(f"{cand.title} was imported, but could not be switched to Bottles: {exc}")
                 except Exception as exc:
                     errors.append(f"{cand.title}: {exc}")
         finally:
@@ -699,7 +775,7 @@ class GamePipeline:
         record.disk_usage_bytes = self.game_size(record)
         self.config.upsert_game(record)
 
-    def _import_with_own_shortcut(self, cand: ImportCandidate, account) -> None:
+    def _import_with_own_shortcut(self, cand: ImportCandidate, account) -> InstalledGame:
         shortcut = cand.shortcut or {}
         appid = to_unsigned_uint32(int(shortcut.get("appid", 0)))
         if not appid:
@@ -735,6 +811,7 @@ class GamePipeline:
         )
         record.disk_usage_bytes = self.game_size(record)
         self.config.upsert_game(record)
+        return record
 
     # ------------------------------------------------------------------
     # Storage: Choosing & Changing a Game's Drive

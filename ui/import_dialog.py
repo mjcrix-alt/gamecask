@@ -66,7 +66,7 @@ class ImportDialog(Adw.Dialog):
         games = Adw.PreferencesGroup(title="Games Found" if found else "No New Games Found")
         for cand in found:
             detail = (
-                "Keeps your Steam shortcut"
+                "Already in Steam"
                 if cand.shortcut is not None
                 else "Will be added to Steam, which restarts if it is open"
             )
@@ -79,6 +79,16 @@ class ImportDialog(Adw.Dialog):
             games.add(row)
             self._rows.append((row, cand))
         page.add(games)
+
+        self.replace_switch = Adw.SwitchRow(
+            title="Start these games through Bottles",
+            subtitle="Replaces the Steam shortcuts you made and copies those games' saves into their Bottles. "
+            "Steam's copy of the saves is kept, and Steam restarts if it is open.",
+        )
+        if any(cand.shortcut is not None for cand in found):
+            options = Adw.PreferencesGroup(title="Your Steam Shortcuts")
+            options.add(self.replace_switch)
+            page.add(options)
 
         if skipped:
             left_out = Adw.PreferencesGroup(title="Left Out")
@@ -98,6 +108,7 @@ class ImportDialog(Adw.Dialog):
 
     def _on_import(self, *_args: object) -> None:
         chosen = [cand for row, cand in self._rows if row.get_active()]
+        replace = self.replace_switch.get_active()
         self.import_btn.set_sensitive(False)
         self.set_can_close(False)
         self.on_working(True)
@@ -106,7 +117,9 @@ class ImportDialog(Adw.Dialog):
         def worker() -> None:
             try:
                 _, errors = self.pipeline.import_games(
-                    chosen, lambda text: GLib.idle_add(self.status.set_title, GLib.markup_escape_text(text))
+                    chosen,
+                    lambda text: GLib.idle_add(self.status.set_title, GLib.markup_escape_text(text)),
+                    replace_own_shortcuts=replace,
                 )
             except Exception as exc:
                 errors = [str(exc)]
@@ -121,4 +134,4 @@ class ImportDialog(Adw.Dialog):
         self.set_can_close(True)
         self.close()
         if errors and parent is not None:
-            show_error(parent, "Some Games Were Not Imported", "\n\n".join(errors))
+            show_error(parent, "Import Finished With Problems", "\n\n".join(errors))

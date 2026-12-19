@@ -215,6 +215,9 @@ class MainWindow(Adw.ApplicationWindow):
                 on_launch=self._on_launch_game,
                 on_configure=self._on_configure_game,
                 on_delete=self._on_confirm_delete_game,
+                shares_with=[
+                    g.title for g in all_games if g.id != game.id and g.bottle_path == game.bottle_path
+                ],
             )
             self.flowbox.append(card)
 

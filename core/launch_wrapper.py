@@ -154,6 +154,7 @@ def generate_steam_launch_wrapper(
     strip_overlay_preload: bool = False,
     scripts_dir: Path | None = None,
     state_dir: Path | None = None,
+    other_game_folders: list[Path] | None = None,
 ) -> Path:
     """Write an executable `~/.local/bin/<slug>-steam-launch.sh` wrapper script and return its Path."""
     slug = slugify_game_name(game_title)
@@ -197,6 +198,25 @@ for WS_CAND in "$RUNNER_DIR/bin/wineserver" "$RUNNER_DIR/files/bin/wineserver" "
         break
     fi
 done"""
+
+    if other_game_folders:
+        # Restarting wineserver would close any other game running in this shared Bottle
+        names = sorted(
+            {
+                re.escape(exe.name)
+                for folder in other_game_folders
+                for exe in folder.rglob("*")
+                if exe.suffix.lower() == ".exe" and not exe.name.lower().startswith("unins")
+            }
+        )
+        if names:
+            wineserver_reset_block = f"""# This Bottle holds other games. Restarting its wineserver would close them.
+OTHER_GAMES={shlex.quote("|".join(names))}
+if [ -n "$(prefix_pids "$OTHER_GAMES" 2>/dev/null)" ]; then
+    log "another game is running in this Bottle, so its wineserver was not restarted"
+else
+{wineserver_reset_block}
+fi"""
 
     overlay_block = ""
     if strip_overlay_preload:

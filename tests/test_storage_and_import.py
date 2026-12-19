@@ -17,6 +17,7 @@ from core.importer import find_importable
 from core.installer import scan_game_executables
 from core.models import InstalledGame
 from core.pipeline import GamePipeline
+from core.saves import copy_saves
 from core.steam import SteamAccount, SteamManager, replace_path_prefixes
 from core.storage import Drive, StorageError, move_bottle
 from core.vdf_compat import binary_dumps
@@ -126,6 +127,131 @@ class ImportTests(Base):
         (self.root / "G").symlink_to(self.tmp / "elsewhere")
         best, _ = scan_game_executables(self.root / "G")
         self.assertEqual(best, self.root / "G" / "drive_c" / "Game" / "game.exe")
+
+
+class SaveTests(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.bottle = self.root / "G"
+        self.folder = self.install(self.bottle)
+        self.users = self.bottle / "drive_c" / "users"
+        (self.users / "michael" / "Documents").mkdir(parents=True)
+        (self.users / "steamuser").symlink_to("michael")
+        self.steam_dir = self.tmp / "Steam"
+        self.prefix = self.steam_dir / "steamapps" / "compatdata" / "4294967291" / "pfx"
+        self.old = self.prefix / "drive_c" / "users"
+        self.write(self.old / "steamuser/Documents/Game/slot1.sav", "steam", 2000)
+        self.write(self.old / "Public/Documents/Steam/X/1/save.bin", "public", 2000)
+        self.write(self.old / "steamuser/AppData/Local/dxvk/a.bin", "cache", 2000)
+        (self.old / "steamuser" / "Saved Games").symlink_to("/etc")
+
+        self.account = SteamAccount("1", "", self.steam_dir / "userdata" / "1")
+        self.account.config_dir.mkdir(parents=True)
+        self.shortcut = {"appid": -5, "AppName": "Game", "Exe": f'"{self.folder}/game.exe"'}
+        self.account.shortcuts_vdf_path.write_bytes(binary_dumps({"shortcuts": {"0": self.shortcut}}))
+        self.pipe = self.pipeline()
+        self.pipe.config.settings.steam_dir = str(self.steam_dir)
+        patcher = mock.patch.object(SteamManager, "is_steam_running", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write(self, path: Path, text: str, mtime: int) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        os.utime(path, (mtime, mtime))
+        return path
+
+    def run_import(self, **kwargs: bool) -> tuple[InstalledGame, list[str]]:
+        found, _ = self.pipe.find_importable_games()
+        with mock.patch("core.launch_wrapper.Path.home", return_value=self.tmp):
+            _, errors = self.pipe.import_games(found, **kwargs)
+        return self.pipe.config.games[0], errors
+
+    def shortcuts(self) -> list[dict]:
+        return list(SteamManager().load_shortcuts(self.account.shortcuts_vdf_path).values())
+
+    def test_artwork_never_replaces_the_users_shortcut(self) -> None:
+        game, errors = self.run_import()
+        self.assertEqual(errors, [])
+        self.assertTrue(game.uses_own_shortcut)
+        self.pipe.config.settings.steamgriddb_api_key = "key"
+        with mock.patch("core.pipeline.SteamGridDBClient") as client:
+            client.return_value.download_all_artwork.return_value = mock.Mock(
+                vertical_cover="/v.png", horizontal_grid="", hero_banner="", game_logo=""
+            )
+            updated = self.pipe.reconfigure_game(game, refresh_artwork=True)
+        self.assertEqual(updated.cover_vertical_path, "/v.png")
+        self.assertTrue(updated.uses_own_shortcut)
+        self.assertEqual(self.shortcuts(), [self.shortcut])
+        self.assertFalse((self.users / "michael/Documents/Game").exists())
+
+    def test_switching_to_bottles_brings_saves(self) -> None:
+        game, errors = self.run_import(replace_own_shortcuts=True)
+        self.assertEqual(errors, [])
+        self.assertFalse(game.uses_own_shortcut)
+        self.assertEqual((self.users / "michael/Documents/Game/slot1.sav").read_text(), "steam")
+        self.assertEqual((self.users / "Public/Documents/Steam/X/1/save.bin").read_text(), "public")
+        self.assertFalse((self.users / "michael/AppData/Local/dxvk").exists())
+        self.assertTrue((self.old / "steamuser/Documents/Game/slot1.sav").is_file())
+        self.assertEqual(len(self.shortcuts()), 1)
+        self.assertNotEqual(self.shortcuts()[0]["appid"], -5)
+
+    def test_size_counts_only_the_game_in_a_shared_bottle(self) -> None:
+        second = self.install(self.bottle, "Second", "Second")
+        (second / "big.bin").write_bytes(b"x" * 50_000)
+        game, errors = self.run_import(replace_own_shortcuts=True)
+        self.assertEqual(errors, [])
+        sizes = {g.title: g.disk_usage_bytes for g in self.pipe.config.games}
+        self.assertLess(sizes["Game"], 5_000)
+        self.assertGreater(sizes["Second"], 50_000)
+
+    def test_newer_saves_win_and_older_are_backed_up(self) -> None:
+        slot = self.write(self.users / "michael/Documents/Game/slot1.sav", "bottle", 1000)
+        copy = lambda: copy_saves(self.prefix, self.bottle, self.tmp / "backup", shared_bottle=False)
+        copy()
+        self.assertEqual(slot.read_text(), "steam")
+        self.assertEqual((self.tmp / "backup/michael/Documents/Game/slot1.sav").read_text(), "bottle")
+        self.write(slot, "played since", 3000)
+        self.assertEqual(copy(), 0)
+        self.assertEqual(slot.read_text(), "played since")
+
+    def test_shared_bottle_is_handled_for_any_games(self) -> None:
+        # Both in C:\\Games, one without a setup record, as any two games might be
+        shutil.rmtree(self.bottle / "drive_c")
+        self.users.mkdir(parents=True)
+        (self.users / "steamuser").mkdir()
+        one = self.install(self.bottle, "Games/One", "One", exes=("one.exe", "one-launcher.exe"))
+        two = self.install(self.bottle, "Games/Two", "Two", exes=("two.exe",))
+        games = [
+            InstalledGame(title=f"{f.name}!", bottle_name="G", bottle_path=str(self.bottle), install_dir=str(f),
+                          exe_path=str(f / f"{f.name.lower()}.exe"))
+            for f in (one, two)
+        ]
+        for game in games:
+            self.pipe.config.upsert_game(game)
+        self.assertEqual(self.pipe.other_games_in_bottle(games[0]), ["Two!"])
+        (two / "unins000.dat").unlink()
+        self.assertEqual(self.pipe.other_games_in_bottle(games[0]), ["Two!"])
+
+        with mock.patch("core.launch_wrapper.Path.home", return_value=self.tmp):
+            updated = self.pipe.reconfigure_game(games[0])
+        script = Path(updated.wrapper_script_path).read_text()
+        tracked = next(l for l in script.splitlines() if l.startswith("GAME_PATTERN="))
+        self.assertIn("one", tracked)
+        self.assertNotIn("two", tracked)
+        self.assertIn("OTHER_GAMES='two\\.exe'", script)
+        self.assertEqual(subprocess.run(["bash", "-n", updated.wrapper_script_path]).returncode, 0)
+
+    def test_another_games_saves_are_never_overwritten(self) -> None:
+        self.install(self.bottle, "Second", "Second")
+        slot = self.write(self.users / "michael/Documents/Game/slot1.sav", "second game", 1000)
+        game, errors = self.run_import(replace_own_shortcuts=True)
+        self.assertIn("same names", errors[0])
+        self.assertEqual(slot.read_text(), "second game")
+        self.assertFalse((self.users / "Public").exists())
+        game = next(g for g in self.pipe.config.games if g.install_dir == str(self.folder))
+        self.assertTrue(game.uses_own_shortcut)
+        self.assertIn(self.shortcut, self.shortcuts())
 
 
 class MoveTests(Base):

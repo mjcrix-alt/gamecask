@@ -97,9 +97,13 @@ class StorageDialog(Adw.Dialog):
         self.view.set_content(page)
 
     def _game_row(self, game: InstalledGame, drive: Drive | None) -> Adw.ActionRow:
+        sharing = any(
+            g.id != game.id and g.bottle_path == game.bottle_path for g in self.pipeline.config.games
+        )
+        shared = " (shared, so its games move together)" if sharing else ""
         row = Adw.ActionRow(
             title=GLib.markup_escape_text(game.title),
-            subtitle=GLib.markup_escape_text(f"Bottle: {game.bottle_name}"),
+            subtitle=GLib.markup_escape_text(f"Bottle: {game.bottle_name}{shared}"),
         )
         size = format_byte_size(game.disk_usage_bytes) if game.disk_usage_bytes else "Measuring…"
         row.add_suffix(Gtk.Label(label=size, css_classes=["numeric"]))
