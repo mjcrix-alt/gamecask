@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 from typing import Callable
 
 import gi
@@ -11,11 +10,12 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
-from core.bottles import BottlesError, BottlesManager
+from core.bottles import BottlesManager
 from core.config import ConfigManager
 from core.models import LaunchPolicy
 from core.steam import SteamManager
-from core.steamgriddb import SteamGridDBClient, SteamGridDBError
+from core.steamgriddb import SteamGridDBClient
+from ui.background import run_async
 from ui.messages import plain_toast
 
 BACKEND_OPTIONS: list[tuple[str, str]] = [
@@ -102,8 +102,11 @@ class SettingsDialog(Adw.PreferencesDialog):
         # --------------------------------------------------------------
         bottles_group = Adw.PreferencesGroup()
         bottles_group.set_title("Bottles &amp; Installer Engine")
-        detected_desc = self._describe_detected_bottles()
-        bottles_group.set_description(detected_desc)
+        bottles_group.set_description("Looking for Bottles…")
+        run_async(
+            self._describe_detected_bottles,
+            lambda text, error: bottles_group.set_description(GLib.markup_escape_text(error or text)),
+        )
         page.add(bottles_group)
 
         backend_model = Gtk.StringList.new([label for _, label in BACKEND_OPTIONS])
@@ -190,9 +193,9 @@ class SettingsDialog(Adw.PreferencesDialog):
 
         policy_model = Gtk.StringList.new([label for _, label in LAUNCH_POLICY_OPTIONS])
         self.policy_row = Adw.ComboRow()
-        self.policy_row.set_title("Default Steam Launch &amp; Tracking Method")
+        self.policy_row.set_title("Default Steam Launch and Tracking Method")
         self.policy_row.set_subtitle(
-            "Automatically keeps Steam tracking alive &amp; restarts stale wineserver so Steam Controller paddles work"
+            "Automatically keeps Steam tracking alive and restarts stale wineserver so Steam Controller paddles work"
         )
         self.policy_row.set_model(policy_model)
         pol_idx = next(
@@ -223,11 +226,8 @@ class SettingsDialog(Adw.PreferencesDialog):
 
     def _describe_detected_bottles(self) -> str:
         mgr = BottlesManager(preferred_backend=self.config.settings.bottles_backend)
-        try:
-            backend = mgr.get_backend()
-            return f"Active backend: {backend.display_label} • Prefix root: {backend.bottles_root}"
-        except BottlesError as exc:
-            return str(exc)
+        backend = mgr.get_backend()
+        return f"Active backend: {backend.display_label} • Prefix root: {backend.bottles_root}"
 
     def _on_any_changed(self, *_args: object) -> None:
         s = self.config.settings
@@ -264,20 +264,9 @@ class SettingsDialog(Adw.PreferencesDialog):
             return
         btn.set_sensitive(False)
 
-        def _worker() -> None:
-            try:
-                ok = SteamGridDBClient(key).verify_api_key()
-                msg = "SteamGridDB API key is valid!" if ok else "Unexpected response from SteamGridDB."
-            except SteamGridDBError as exc:
-                msg = str(exc)
-            except Exception as exc:
-                msg = f"Connection failed: {exc}"
+        def done(valid: bool | None, error: str) -> None:
+            btn.set_sensitive(True)
+            text = "SteamGridDB API key is valid!" if valid else error or "Unexpected response from SteamGridDB."
+            self.add_toast(plain_toast(text))
 
-            def _done() -> bool:
-                btn.set_sensitive(True)
-                self.add_toast(plain_toast(msg))
-                return False
-
-            GLib.idle_add(_done)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        run_async(SteamGridDBClient(key).verify_api_key, done)

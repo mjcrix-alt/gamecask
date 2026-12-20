@@ -17,6 +17,7 @@ A native Fedora Linux desktop application built with **Python 3**, **GTK4**, and
      - Wraps execution inside an isolated virtual X11 framebuffer (`xvfb-run`) and mutes Wine installer audio via multi-layer guards (temporary Wine null audio driver registry override + PipeWire/PulseAudio `pactl` sink-input muter) so **zero windows pop up** and **zero installer music plays**.
      - **2 GB Safe Unpacker Mode (Prevents 5% `srep` / `xtool` Freeze)**: Automatically patches extracted `Temp/is-*.tmp/CLS.ini` (`Memory=512m`, `MaxMemoryUsage=1024m`, `MaxThreadsUsage=50%`) and `arc.ini` (`t50p`) on startup — applying the 2 GB RAM limiter even in `/VERYSILENT` mode where custom Pascal checkboxes can't be ticked — and temporarily disables Wine `fsync` & `STAGING_SHARED_MEMORY` during unpacking so 32-bit `setup.tmp` / `CLS-srep` never crashes or deadlocks pipes, restoring full `fsync` + `DXVK` + `VKD3D` once `setup.exe` exits.
      - Displays dual progress bars (overall + current step), a 4-stage checklist, active decompressor status (`cls-magic2`, `srep`, `xtool`), and live disk-size growth + unpack speed (`GiB unpacked • MiB/s`).
+   - **Keep PC Responsive** limits the installer to the processor cores and memory you choose (2 cores and 6 GB to start with) and runs it at low priority. Installs take longer.
    - **Mode B — Manual Install (Virtual Desktop)**:
      - Temporarily enables a `1280x720` contained Wine Virtual Desktop so you can manually choose language/bonus packs, then automatically disables Virtual Desktop mode once `setup.exe` exits.
 
@@ -60,14 +61,15 @@ A native Fedora Linux desktop application built with **Python 3**, **GTK4**, and
 ```text
 gamecask/
 ├── main.py                      # GTK4 / Adw.Application entry point
-├── requirements.txt             # Python package list (PyGObject, vdf, requests)
-├── install-fedora-deps.sh       # Fedora dnf + pip setup script
+├── requirements.txt             # Python package list
+├── install-fedora-deps.sh       # Fedora package setup
 ├── gamecask.desktop
 ├── core/
 │   ├── models.py                # Dataclasses & repack title sanitizer
 │   ├── config.py                # Persistent settings & library JSON store
-│   ├── vdf_compat.py            # Python `vdf` wrapper + pure-Python binary/text VDF fallback
+│   ├── vdf_compat.py            # Safe reading & writing of Steam VDF files
 │   ├── bottles.py               # Native & Flatpak bottles-cli manager
+│   ├── limits.py                # Processor & memory limits for installers
 │   ├── installer.py             # Mode A (Headless Xvfb + muted audio) & Mode B (Virtual Desktop)
 │   ├── launch_wrapper.py        # Automatic Steam process-tracking & fresh wineserver script builder
 │   ├── steam.py                 # Steam userdata discovery, AppID math & shortcuts.vdf writer
@@ -81,50 +83,36 @@ gamecask/
 │   ├── install_dialog.py        # Repack install wizard & real-time disk growth progress UI
 │   ├── import_dialog.py         # Import From Bottles dialog
 │   ├── storage_dialog.py        # Storage manager & Move dialog
+│   ├── background.py            # Background work & progress bars
 │   ├── messages.py              # Toast & error helpers
 │   └── settings_dialog.py       # Preferences dialog
 └── tests/
-    └── test_core.py             # Automated unit & integration test suite
+    ├── test_core.py             # Titles, VDF files, game detection, controller layout
+    ├── test_install_engine.py   # Running setup.exe, limits, and muting
+    ├── test_safety.py           # Failures that must not lose data
+    └── test_storage_and_import.py
 ```
 
 ---
 
 ## Fedora Linux Dependencies & Setup
 
-### 1. Install System Packages (`dnf`)
+### 1. Install Packages
 
 ```bash
-sudo dnf install -y \
-    python3 \
-    python3-gobject \
-    python3-requests \
-    gtk4 \
-    libadwaita \
-    xorg-x11-server-Xvfb \
-    pulseaudio-utils \
-    bottles
+./install-fedora-deps.sh
 ```
 
-*(Note: `xorg-x11-server-Xvfb` provides `xvfb-run` for Mode A's invisible virtual X11 display. Both native `bottles` from Fedora repos and Flatpak `com.usebottles.bottles` from Flathub are supported automatically.)*
+This installs the GTK 4, libadwaita and Python packages from Fedora's repositories, plus `xvfb-run` for hidden installs. It also installs Bottles, unless the Flatpak or Fedora version is already there.
 
-### 2. Install Python `vdf` Package
-
-If using system Python (recommended so `python3-gobject` binds directly to system `gtk4` and `libadwaita`):
-
-```bash
-python3 -m pip install --user vdf requests
-```
-
-*(Or use a virtual environment created with `python3 -m venv --system-site-packages .venv && .venv/bin/pip install -r requirements.txt`.)*
-
-### 3. Run the Application
+### 2. Run the Application
 
 ```bash
 cd ~/Projects/gamecask
 python3 main.py
 ```
 
-### 4. Run Tests
+### 3. Run Tests
 
 ```bash
 cd ~/Projects/gamecask

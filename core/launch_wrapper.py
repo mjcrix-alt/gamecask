@@ -73,11 +73,8 @@ def analyze_wrapper_requirement(
 
     # Build tracked executable regex tokens (escaped basenames + Shipping stems)
     pattern_parts: list[str] = []
-    tracked_names: list[str] = []
 
     def _add_exe_to_pattern(p: Path) -> None:
-        if p.name not in tracked_names:
-            tracked_names.append(p.name)
         if UNREAL_SHIPPING_RE.search(p.name):
             stem_tok = re.escape(p.stem)
             if stem_tok not in pattern_parts:
@@ -135,7 +132,6 @@ def analyze_wrapper_requirement(
         reason=reason_str,
         primary_exe=str(primary_exe),
         launch_exe=str(launch_exe),
-        tracked_exe_names=tracked_names,
         game_pattern=game_pattern,
         has_unreal_shipping=has_unreal_shipping,
         has_launcher_stub=has_launcher_stub,

@@ -1,38 +1,20 @@
 /* GameCask - libadwaita custom styling */
 
-.game-card {
-    border-radius: 14px;
-    padding: 12px;
-    transition: transform 150ms ease, box-shadow 150ms ease;
-}
-
 .cover-frame {
     border-radius: 10px;
-    background: linear-gradient(145deg, alpha(@accent_bg_color, 0.28), alpha(@card_bg_color, 0.95));
-    border: 1px solid alpha(@borders, 0.5);
+    background: alpha(@accent_bg_color, 0.2);
 }
 
 .cover-placeholder-title {
     font-weight: 800;
-    font-size: 15pt;
-    opacity: 0.85;
+    font-size: 13pt;
+    padding: 10px;
 }
 
-.badge-pill {
-    border-radius: 999px;
-    padding: 2px 9px;
-    font-size: 8.5pt;
-    font-weight: 600;
-}
-
-.badge-wrapper {
-    background-color: alpha(@accent_bg_color, 0.18);
-    color: @accent_color;
-}
-
-.badge-controller {
-    background-color: alpha(@success_bg_color, 0.18);
-    color: @success_color;
+.card-button {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
 }
 
 .stage-active {

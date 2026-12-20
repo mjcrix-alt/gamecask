@@ -1,22 +1,13 @@
 #!/usr/bin/env bash
+# Install what GameCask needs on Fedora.
 set -euo pipefail
 
-echo "==> Installing Fedora Linux system packages via dnf..."
-sudo dnf install -y \
-    python3 \
-    python3-gobject \
-    python3-requests \
-    gtk4 \
-    libadwaita \
-    xorg-x11-server-Xvfb \
-    pulseaudio-utils \
-    bottles
+packages=(python3-gobject python3-requests python3-vdf gtk4 libadwaita xorg-x11-server-Xvfb pulseaudio-utils)
 
-echo "==> Installing Python vdf package for user..."
-python3 -m pip install --user --upgrade vdf requests
+# Either the Flatpak or the Fedora package of Bottles works; keep the one already installed
+if ! command -v bottles-cli >/dev/null && ! flatpak info com.usebottles.bottles >/dev/null 2>&1; then
+    packages+=(bottles)
+fi
 
-echo "==> Making main.py executable..."
-chmod +x "$(dirname "$0")/main.py"
-
-echo "==> Done! Launch the application with:"
-echo "    python3 $(dirname "$0")/main.py"
+sudo dnf install -y "${packages[@]}"
+echo "Done. Start GameCask with: python3 $(cd "$(dirname "$0")" && pwd)/main.py"

@@ -92,7 +92,7 @@ def compute_non_steam_appids(shortcut_exe: str, app_name: str) -> tuple[int, int
 def replace_path_prefixes(text: str, paths: dict[str, str]) -> str:
     """Replace whole folder paths in `text`, leaving names that merely start the same alone."""
     for old, new in paths.items():
-        text = re.sub(re.escape(old) + r"""(?=$|[/"'\n])""", lambda _m: new, text)
+        text = re.sub(re.escape(old) + r"""(?=$|[/"'\n])""", lambda _m, new=new: new, text)
     return text
 
 
@@ -438,13 +438,11 @@ class SteamManager:
         return proc.returncode == 0
 
     @classmethod
-    def close_steam_gracefully(cls, timeout_seconds: float = 15.0) -> bool:
-        """Gracefully shut down Steam before editing `shortcuts.vdf` / `localconfig.vdf`.
+    def close_steam_gracefully(cls, timeout_seconds: float = 30.0) -> None:
+        """Close Steam before editing its files, which it would otherwise overwrite.
 
-        Returns True if Steam was running (and was closed), False if Steam was not running.
+        Raises `SteamError` if it does not close.
         """
-        if not cls.is_steam_running():
-            return False
 
         steam_bin = shutil.which("steam")
         if steam_bin:
@@ -460,7 +458,7 @@ class SteamManager:
             if not cls.is_steam_running():
                 # Brief pause so Steam finishes flushing any closing file handles
                 time.sleep(0.5)
-                return True
+                return
             time.sleep(0.4)
 
         # Fallback SIGTERM if `steam -shutdown` hung
@@ -469,20 +467,19 @@ class SteamManager:
         while time.monotonic() < term_deadline:
             if not cls.is_steam_running():
                 time.sleep(0.4)
-                return True
+                return
             time.sleep(0.3)
 
-        return True
+        raise SteamError("Steam did not close, so nothing in it was changed. Close Steam and try again.")
 
     @staticmethod
-    def relaunch_steam(minimized: bool = False) -> None:
+    def relaunch_steam() -> None:
         """Start Steam in the background after `shortcuts.vdf` and controller edits complete."""
         steam_bin = shutil.which("steam")
         if not steam_bin:
             return
-        args = [steam_bin, "-silent"] if minimized else [steam_bin]
         subprocess.Popen(
-            args,
+            [steam_bin],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -17,6 +18,15 @@ with warnings.catch_warnings():
 STEAMGRIDDB_API_BASE = "https://www.steamgriddb.com/api/v2"
 
 
+# Artwork Steam shows: (ArtworkBundle field, filename suffix, API type, sizes to try in order)
+_ASSETS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("vertical_cover", "p", "grids", ("600x900", "")),
+    ("horizontal_grid", "", "grids", ("920x430,460x215",)),
+    ("hero_banner", "_hero", "heroes", ("",)),
+    ("game_logo", "_logo", "logos", ("",)),
+)
+
+
 class SteamGridDBError(RuntimeError):
     """Raised when SteamGridDB authentication or API lookup fails."""
 
@@ -25,8 +35,6 @@ class SteamGridDBError(RuntimeError):
 class ArtworkBundle:
     """Paths of downloaded artwork assets in `~/.local/share/Steam/userdata/<id>/config/grid/`."""
 
-    sgdb_game_id: int = 0
-    sgdb_game_name: str = ""
     vertical_cover: str = ""    # <appid>p.png
     horizontal_grid: str = ""   # <appid>.png
     hero_banner: str = ""       # <appid>_hero.png
@@ -145,77 +153,42 @@ class SteamGridDBClient:
         grid_dir: Path,
         on_status: Callable[[str], None] | None = None,
     ) -> ArtworkBundle:
-        """Search SteamGridDB and save all four Steam Grid artwork files into `grid_dir`:
-          - Vertical cover: `<appid_32>p.png`
-          - Horizontal grid: `<appid_32>.png`
-          - Hero banner: `<appid_32>_hero.png`
-          - Game logo: `<appid_32>_logo.png`
-        """
+        """Find the game and save its cover, grid, hero banner, and logo into `grid_dir`."""
         bundle = ArtworkBundle()
         if not self.api_key:
             return bundle
-
         if on_status:
             on_status(f"Searching SteamGridDB for '{cleaned_title}'…")
-
         match = self.search_game(cleaned_title)
         if not match:
             return bundle
-
         game_id, matched_name = match
-        bundle.sgdb_game_id = game_id
-        bundle.sgdb_game_name = matched_name
         grid_dir.mkdir(parents=True, exist_ok=True)
-
-        # 1. Vertical cover grid (<appid>p.png)
         if on_status:
-            on_status(f"Downloading vertical cover art for '{matched_name}'…")
-        vert_url = self._pick_best_image_url(
-            f"/grids/game/{game_id}",
-            params={"dimensions": "600x900", "types": "static"},
-        ) or self._pick_best_image_url(f"/grids/game/{game_id}", params={"types": "static"})
-        if vert_url:
-            vert_dest = grid_dir / f"{appid_32}p.png"
-            if self._download_file(vert_url, vert_dest):
-                bundle.vertical_cover = str(vert_dest)
+            on_status(f"Downloading artwork for '{matched_name}'…")
 
-        # 2. Horizontal grid (<appid>.png)
-        if on_status:
-            on_status(f"Downloading horizontal grid for '{matched_name}'…")
-        horiz_url = self._pick_best_image_url(
-            f"/grids/game/{game_id}",
-            params={"dimensions": "920x430,460x215", "types": "static"},
-        )
-        if horiz_url:
-            horiz_dest = grid_dir / f"{appid_32}.png"
-            if self._download_file(horiz_url, horiz_dest):
-                bundle.horizontal_grid = str(horiz_dest)
+        def fetch(asset: tuple[str, str, str, tuple[str, ...]]) -> tuple[str, str]:
+            attribute, suffix, kind, sizes = asset
+            for dimensions in sizes:
+                params = {"types": "static"} | ({"dimensions": dimensions} if dimensions else {})
+                if url := self._pick_best_image_url(f"/{kind}/game/{game_id}", params=params):
+                    dest = grid_dir / f"{appid_32}{suffix}.png"
+                    return attribute, str(dest) if self._download_file(url, dest) else ""
+            return attribute, ""
 
-        # 3. Hero banner (<appid>_hero.png)
-        if on_status:
-            on_status(f"Downloading hero banner for '{matched_name}'…")
-        hero_url = self._pick_best_image_url(
-            f"/heroes/game/{game_id}",
-            params={"types": "static"},
-        )
-        if hero_url:
-            hero_dest = grid_dir / f"{appid_32}_hero.png"
-            if self._download_file(hero_url, hero_dest):
-                bundle.hero_banner = str(hero_dest)
-
-        # 4. Game logo (<appid>_logo.png)
-        if on_status:
-            on_status(f"Downloading transparent logo for '{matched_name}'…")
-        logo_url = self._pick_best_image_url(
-            f"/logos/game/{game_id}",
-            params={"types": "static"},
-        )
-        if logo_url:
-            logo_dest = grid_dir / f"{appid_32}_logo.png"
-            if self._download_file(logo_url, logo_dest):
-                bundle.game_logo = str(logo_dest)
-
+        with ThreadPoolExecutor(len(_ASSETS)) as pool:
+            for attribute, path in pool.map(fetch, _ASSETS):
+                setattr(bundle, attribute, path)
         return bundle
+
+
+def existing_artwork(grid_dir: Path, appid_32: int) -> ArtworkBundle:
+    """Artwork already saved for a shortcut, by GameCask or by Steam."""
+    bundle = ArtworkBundle()
+    for attribute, suffix, _, _ in _ASSETS:
+        candidates = (grid_dir / f"{appid_32}{suffix}.{ext}" for ext in ("png", "jpg", "jpeg", "webp"))
+        setattr(bundle, attribute, next((str(p) for p in candidates if p.is_file()), ""))
+    return bundle
 
 
 def delete_grid_artwork(grid_dir: Path, appid_32: int) -> list[Path]:

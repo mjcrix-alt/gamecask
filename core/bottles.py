@@ -13,7 +13,6 @@ import shutil
 import signal
 import subprocess
 import tempfile
-import threading
 import time
 from typing import Callable
 import urllib.request
@@ -25,7 +24,6 @@ FLATPAK_BOTTLES_ID = "com.usebottles.bottles"
 # Executables bundled in repacks that we block during headless setup so they
 # never override Bottles' clean dependencies or pop up interactive verification windows.
 HEADLESS_BLOCKED_EXES: tuple[str, ...] = (
-    "winemenubuilder.exe",
     "dxsetup.exe",
     "dxwebsetup.exe",
     "vcredist_x64.exe",
@@ -74,6 +72,9 @@ class BottleUnavailableError(BottlesError):
 class BottlesManager:
     """High-level wrapper around native or Flatpak `bottles-cli`."""
 
+    # Detecting Bottles takes over a second, so remember the result for the whole session
+    _detected: dict[str, BottlesBackendInfo] = {}
+
     def __init__(self, preferred_backend: str = "auto") -> None:
         self.preferred_backend = preferred_backend
         self._backend_cache: BottlesBackendInfo | None = None
@@ -93,9 +94,6 @@ class BottlesManager:
     @property
     def is_cancelled(self) -> bool:
         return self._cancelled
-
-    def invalidate_cache(self) -> None:
-        self._backend_cache = None
 
     # ------------------------------------------------------------------
     # Backend Detection
@@ -190,21 +188,15 @@ class BottlesManager:
         except Exception:
             return None
 
-    def detect_all_backends(self) -> dict[str, BottlesBackendInfo]:
-        found: dict[str, BottlesBackendInfo] = {}
-        native = self._probe_native()
-        if native:
-            found["native"] = native
-        flatpak = self._probe_flatpak()
-        if flatpak:
-            found["flatpak"] = flatpak
-        return found
-
     def get_backend(self) -> BottlesBackendInfo:
         if self._backend_cache is not None:
             return self._backend_cache
 
         pref = (self.preferred_backend or "auto").lower()
+        if pref in self._detected:
+            self._backend_cache = self._detected[pref]
+            return self._backend_cache
+
         if pref == "native":
             backend = self._probe_native()
             if not backend:
@@ -235,7 +227,7 @@ class BottlesManager:
                 "Install Bottles via `sudo dnf install bottles` or `flatpak install flathub com.usebottles.bottles`."
             )
 
-        self._backend_cache = backend
+        self._backend_cache = self._detected[pref] = backend
         return backend
 
     # ------------------------------------------------------------------
@@ -354,14 +346,15 @@ class BottlesManager:
             start_new_session=True,
         )
         self._active_cli_proc = proc
-        self._cancelled = False
         lines: list[str] = []
         buf = ""
         start_time = time.monotonic()
         last_output_time = start_time
 
         def _emit_line(raw: str) -> None:
-            line = raw.strip()
+            # Drop colours and the "00:00:00 (INFO)" that Bottles puts before its messages
+            line = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+            line = re.sub(r"^\s*[\d:]+ +\((INFO|WARNING|ERROR)\) *", "", line).strip()
             if not line:
                 return
             lines.append(line)
@@ -407,7 +400,11 @@ class BottlesManager:
                 proc.stdout.close()
             except Exception:
                 pass
-            returncode = proc.wait(timeout=10)
+            try:
+                returncode = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                returncode = proc.wait()
         finally:
             self._active_cli_proc = None
 
@@ -707,26 +704,6 @@ class BottlesManager:
         actual_name = self.resolve_actual_bottle_name(bottle_name)
         bottle_path = self.resolve_bottle_path(actual_name)
 
-        # Ensure DXVK, VKD3D, and winemenubuilder suppression are explicitly active
-        self._run_cli(
-            [
-                "edit",
-                "-b",
-                actual_name,
-                "--params",
-                "dxvk:true,vkd3d:true,discrete_gpu:true",
-            ],
-            timeout=60,
-            check=False,
-        )
-        self.set_registry_value(
-            actual_name,
-            r"HKEY_CURRENT_USER\Software\Wine\DllOverrides",
-            "winemenubuilder.exe",
-            "",
-            "REG_SZ",
-        )
-
         # Install Microsoft VC++ 2015-2022 (x64 & x86) silently if requested
         wants_vcredist = any("vcredist" in d.lower() for d in deps)
         if wants_vcredist and not self._cancelled:
@@ -757,189 +734,102 @@ class BottlesManager:
         return actual_name, bottle_path
 
     # ------------------------------------------------------------------
-    # Registry, Virtual Desktop, and Silent Audio / Redist Suppression
+    # Temporary Settings While setup.exe Runs
     # ------------------------------------------------------------------
 
-    def set_registry_value(
+    def _edit_params(self, bottle_name: str, params: str) -> None:
+        self._run_cli(["edit", "-b", bottle_name, "--params", params], timeout=60, check=False)
+
+    def apply_registry(
         self,
         bottle_name: str,
-        key: str,
-        value: str,
-        data: str,
-        key_type: str = "REG_SZ",
+        bottle_path: Path,
+        changes: dict[str, dict[str, str | None]],
     ) -> None:
-        self._run_cli(
-            [
-                "reg",
-                "add",
-                "-b",
-                bottle_name,
-                "-k",
-                key,
-                "-v",
-                value,
-                "-d",
-                data,
-                "-t",
-                key_type,
-            ],
-            timeout=60,
-            check=False,
-        )
+        """Set registry strings (or delete them, if None) in one go.
 
-    def delete_registry_value(self, bottle_name: str, key: str, value: str) -> None:
-        self._run_cli(
-            [
-                "reg",
-                "del",
-                "-b",
-                bottle_name,
-                "-k",
-                key,
-                "-v",
-                value,
-            ],
-            timeout=60,
-            check=False,
-        )
-
-    def set_virtual_desktop(
-        self,
-        bottle_name: str,
-        enabled: bool,
-        resolution: str = "1280x720",
-    ) -> None:
-        """Enable or disable Wine's contained Virtual Desktop mode for Mode B manual installs."""
-        if enabled:
-            self._run_cli(
-                [
-                    "edit",
-                    "-b",
-                    bottle_name,
-                    "--params",
-                    f"virtual_desktop:true,virtual_desktop_res:{resolution}",
-                ],
-                timeout=60,
-                check=False,
-            )
-            self.set_registry_value(
-                bottle_name,
-                r"HKEY_CURRENT_USER\Software\Wine\Explorer",
-                "Desktop",
-                "Default",
-                "REG_SZ",
-            )
-            self.set_registry_value(
-                bottle_name,
-                r"HKEY_CURRENT_USER\Software\Wine\Explorer\Desktops",
-                "Default",
-                resolution,
-                "REG_SZ",
-            )
-        else:
-            self._run_cli(
-                [
-                    "edit",
-                    "-b",
-                    bottle_name,
-                    "--params",
-                    "virtual_desktop:false",
-                ],
-                timeout=60,
-                check=False,
-            )
-            self.delete_registry_value(
-                bottle_name,
-                r"HKEY_CURRENT_USER\Software\Wine\Explorer",
-                "Desktop",
-            )
-
-    def set_installer_safe_sync_mode(self, bottle_name: str, enabled: bool) -> None:
-        """Temporarily switch a Gaming Bottle to server-side `wine` sync and disable
-        DXVK/VKD3D (`STAGING_SHARED_MEMORY=1`) while running the repack's `setup.exe`.
-
-        Prevents 32-bit `setup.tmp` <-> 64-bit `cls-*_x64.exe` / `xtool.exe` pipe & event
-        deadlocks under `WINEFSYNC=1` and `STAGING_SHARED_MEMORY=1`, then restores full
-        `fsync` + `dxvk` + `vkd3d` immediately after unpacking finishes.
+        Each `bottles-cli reg` call takes seconds, so this imports a `.reg` file instead.
         """
-        if enabled:
+
+        def quoted(text: str) -> str:
+            return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+        lines = ["Windows Registry Editor Version 5.00", ""]
+        for key, values in changes.items():
+            lines.append(f"[{key}]")
+            lines += [f"{quoted(n)}={'-' if v is None else quoted(v)}" for n, v in values.items()]
+            lines.append("")
+        reg_file = bottle_path / "drive_c" / "gamecask.reg"
+        reg_file.write_text("\r\n".join(lines) + "\r\n", encoding="utf-16", newline="")
+        try:
             self._run_cli(
-                [
-                    "edit",
-                    "-b",
-                    bottle_name,
-                    "--params",
-                    "sync:wine,dxvk:false,vkd3d:false",
-                ],
-                timeout=60,
+                ["shell", "-b", bottle_name, "-i", r"regedit /S 'C:\gamecask.reg'"],
+                timeout=120,
                 check=False,
             )
-        else:
-            self._run_cli(
-                [
-                    "edit",
-                    "-b",
-                    bottle_name,
-                    "--params",
-                    "sync:fsync,dxvk:true,vkd3d:true,discrete_gpu:true",
-                ],
-                timeout=60,
-                check=False,
-            )
+        finally:
+            reg_file.unlink(missing_ok=True)
 
-    def apply_headless_installer_guards(
-        self,
-        bottle_name: str,
-        *,
-        mute_audio: bool = True,
-        block_redists: bool = True,
-        block_quicksfv: bool = True,
-    ) -> list[tuple[str, str]]:
-        """Temporarily disable Wine audio driver & bundled redist installers in registry.
-
-        Because Bottles' `WineCommand` rebuilds `WINEDLLOVERRIDES` internally, setting
-        Wine's `Drivers\\Audio = ""` (null audio driver) and `DllOverrides` in the Bottle's
-        registry guarantees zero installer music plays even across child `setup.tmp` processes
-        and inside Flatpak Bottles.
-
-        Returns a list of `(key, value)` pairs to delete once `setup.exe` exits.
-        """
-        rollback_entries: list[tuple[str, str]] = []
-
+    @staticmethod
+    def _setup_registry(*, mute_audio: bool, block_quicksfv: bool, desktop_res: str | None) -> dict:
+        """Temporary registry values used while a repack's `setup.exe` runs."""
+        wine = r"HKEY_CURRENT_USER\Software\Wine"
+        # Keep bundled redistributables from replacing the Bottle's own runtimes
+        blocked = [*HEADLESS_BLOCKED_EXES, *(["QuickSFV.exe"] if block_quicksfv else [])]
+        changes: dict[str, dict[str, str | None]] = {rf"{wine}\DllOverrides": dict.fromkeys(blocked, "")}
         if mute_audio:
-            # Use Wine's official null audio driver (`Drivers\Audio = ""`).
-            # IMPORTANT: Do NOT disable `winmm` or `dsound` in DllOverrides because
-            # Inno Setup (`setup.exe`) statically imports `winmm.dll` and will fail to
-            # start (STATUS_DLL_NOT_FOUND) if `winmm` is disabled!
-            drivers_key = r"HKEY_CURRENT_USER\Software\Wine\Drivers"
-            self.set_registry_value(bottle_name, drivers_key, "Audio", "", "REG_SZ")
-            rollback_entries.append((drivers_key, "Audio"))
+            # Wine's null audio driver. Disabling `winmm` instead would stop Inno Setup starting.
+            changes[rf"{wine}\Drivers"] = {"Audio": ""}
+        if desktop_res:
+            changes[rf"{wine}\Explorer"] = {"Desktop": "Default"}
+            changes[rf"{wine}\Explorer\Desktops"] = {"Default": desktop_res}
+        return changes
 
-        if block_redists:
-            dll_key = r"HKEY_CURRENT_USER\Software\Wine\DllOverrides"
-            blocked = list(HEADLESS_BLOCKED_EXES)
-            if block_quicksfv:
-                blocked.append("QuickSFV.exe")
-                blocked.append("quicksfv.exe")
-            for exe_name in blocked:
-                if exe_name == "winemenubuilder.exe":
-                    continue  # Keep winemenubuilder disabled permanently
-                self.set_registry_value(bottle_name, dll_key, exe_name, "", "REG_SZ")
-                rollback_entries.append((dll_key, exe_name))
-
-        return rollback_entries
-
-    def remove_headless_installer_guards(
+    def prepare_for_setup(
         self,
         bottle_name: str,
-        rollback_entries: list[tuple[str, str]],
+        bottle_path: Path,
+        *,
+        mute_audio: bool,
+        block_quicksfv: bool,
+        desktop_res: str | None,
     ) -> None:
-        """Restore full Wine audio and normal DLL overrides after headless setup finishes."""
-        for key, value in rollback_entries:
-            try:
-                self.delete_registry_value(bottle_name, key, value)
-            except Exception:
-                pass
+        """Switch a Bottle to settings that repack installers run reliably with.
+
+        fsync and DXVK/VKD3D are turned off because they can deadlock the 32-bit `setup.tmp` and
+        its 64-bit unpackers. `desktop_res` shows setup in a contained Wine desktop of that size.
+        """
+        params = "sync:wine,dxvk:false,vkd3d:false"
+        if desktop_res:
+            params += f",virtual_desktop:true,virtual_desktop_res:{desktop_res}"
+        self._edit_params(bottle_name, params)
+        changes = self._setup_registry(
+            mute_audio=mute_audio, block_quicksfv=block_quicksfv, desktop_res=desktop_res
+        )
+        # Stays off afterwards too, so Wine never adds its own menu entries
+        changes[r"HKEY_CURRENT_USER\Software\Wine\DllOverrides"]["winemenubuilder.exe"] = ""
+        self.apply_registry(bottle_name, bottle_path, changes)
+
+    def restore_after_setup(
+        self,
+        bottle_name: str,
+        bottle_path: Path,
+        *,
+        mute_audio: bool,
+        block_quicksfv: bool,
+        desktop_res: str | None,
+    ) -> None:
+        """Undo `prepare_for_setup` and turn on the settings games run best with."""
+        changes = self._setup_registry(
+            mute_audio=mute_audio, block_quicksfv=block_quicksfv, desktop_res=desktop_res
+        )
+        self.apply_registry(
+            bottle_name, bottle_path, {key: dict.fromkeys(values) for key, values in changes.items()}
+        )
+        params = "sync:fsync,dxvk:true,vkd3d:true,discrete_gpu:true"
+        if desktop_res:
+            params += ",virtual_desktop:false"
+        self._edit_params(bottle_name, params)
 
     # ------------------------------------------------------------------
     # Disk Usage & Clean Bottle Deletion
@@ -986,7 +876,7 @@ class BottlesManager:
                 continue
             if not any("bottles" in arg for arg in args):
                 continue
-            for flag, value in zip(args, args[1:]):
+            for flag, value in zip(args, args[1:], strict=False):
                 if flag in ("-b", "--bottle") and value.replace("%%", "%") == bottle_name:
                     return True
         return False

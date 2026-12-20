@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import threading
 from typing import Callable
 
 import gi
@@ -15,12 +14,17 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk, Pango
 from core.installer import format_byte_size, scan_game_executables
 from core.models import ExeCandidate, InstalledGame, LaunchPolicy
 from core.pipeline import GamePipeline
+from ui.background import run_async
 from ui.messages import show_error
 from ui.settings_dialog import LAUNCH_POLICY_OPTIONS
 
 
+COVER_WIDTH = 150
+COVER_HEIGHT = 225
+
+
 class GameCard(Gtk.Box):
-    """Card widget displaying cover art, title, Bottle name, disk size, badges, Launch & Delete."""
+    """A game in the library: cover, title, size, and buttons. Details are in its tooltip."""
 
     def __init__(
         self,
@@ -30,125 +34,67 @@ class GameCard(Gtk.Box):
         on_delete: Callable[[InstalledGame], None],
         shares_with: list[str] | None = None,
     ) -> None:
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["game-card"])
         self.game = game
-        self.add_css_class("card")
-        self.add_css_class("game-card")
-        self.set_size_request(230, 390)
+        self.set_halign(Gtk.Align.CENTER)
         self.set_valign(Gtk.Align.START)
+        self.set_tooltip_text(self._details(shares_with or []))
 
-        # 1. Cover Art Container (200x300 2:3 aspect frame)
-        cover_overlay = Gtk.Overlay()
-        cover_overlay.add_css_class("cover-frame")
-        cover_overlay.set_size_request(206, 286)
-        cover_overlay.set_halign(Gtk.Align.FILL)
+        # The image is much larger than the card; the clamp stops it stretching the card
+        cover = Adw.Clamp(
+            maximum_size=COVER_WIDTH,
+            tightening_threshold=COVER_WIDTH,
+            overflow=Gtk.Overflow.HIDDEN,
+            css_classes=["cover-frame"],
+            child=self._cover(),
+        )
+        cover.set_size_request(COVER_WIDTH, COVER_HEIGHT)
+        self.append(cover)
 
-        cover_path = self._resolve_cover_path(game)
-        if cover_path:
-            picture = Gtk.Picture.new_for_filename(str(cover_path))
-            picture.set_content_fit(Gtk.ContentFit.COVER)
-            picture.set_can_shrink(True)
-            picture.set_size_request(206, 286)
-            cover_overlay.set_child(picture)
-        else:
-            placeholder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            placeholder.set_valign(Gtk.Align.CENTER)
-            placeholder.set_halign(Gtk.Align.CENTER)
-            placeholder.set_margin_start(14)
-            placeholder.set_margin_end(14)
-
-            icon = Gtk.Image.new_from_icon_name("applications-games-symbolic")
-            icon.set_pixel_size(48)
-            icon.add_css_class("dim-label")
-            placeholder.append(icon)
-
-            ph_label = Gtk.Label(label=game.title)
-            ph_label.set_wrap(True)
-            ph_label.set_justify(Gtk.Justification.CENTER)
-            ph_label.set_max_width_chars(18)
-            ph_label.set_ellipsize(Pango.EllipsizeMode.END)
-            ph_label.set_lines(3)
-            ph_label.add_css_class("cover-placeholder-title")
-            placeholder.append(ph_label)
-            cover_overlay.set_child(placeholder)
-
-        self.append(cover_overlay)
-
-        # 2. Title & Metadata
-        title_lbl = Gtk.Label(label=game.title)
-        title_lbl.set_halign(Gtk.Align.START)
-        title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        title_lbl.set_max_width_chars(24)
-        title_lbl.add_css_class("title-4")
-        title_lbl.set_tooltip_text(game.title)
-        self.append(title_lbl)
-
-        meta_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        shared = f" (shared with {', '.join(shares_with)})" if shares_with else ""
-        bottle_lbl = Gtk.Label(label=f"Bottle: {game.bottle_name}{shared}")
-        bottle_lbl.set_halign(Gtk.Align.START)
-        bottle_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        bottle_lbl.add_css_class("caption")
-        bottle_lbl.add_css_class("dim-label")
-        bottle_lbl.set_tooltip_text(f"{game.bottle_path}{shared}")
-        meta_box.append(bottle_lbl)
-
-        size_str = format_byte_size(game.disk_usage_bytes) if game.disk_usage_bytes > 0 else "Size unknown"
-        size_lbl = Gtk.Label(label=f"Size: {size_str}")
-        size_lbl.set_halign(Gtk.Align.START)
-        size_lbl.add_css_class("caption")
-        size_lbl.add_css_class("dim-label")
-        meta_box.append(size_lbl)
-        self.append(meta_box)
-
-        # 3. Feature Pills (Keep-Alive Wrapper & Controller Paddles)
-        badges_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        if game.wrapper_applied:
-            w_lbl = Gtk.Label(label="Steam Keep-Alive")
-            w_lbl.add_css_class("badge-pill")
-            w_lbl.add_css_class("badge-wrapper")
-            w_lbl.set_tooltip_text(
-                f"Steam process-tracking & fresh wineserver script active:\n{game.wrapper_reason}\n({game.wrapper_script_path})"
+        self.append(
+            Gtk.Label(
+                label=game.title, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=1,
+                css_classes=["heading"],
             )
-            badges_box.append(w_lbl)
+        )
 
+        size = format_byte_size(game.disk_usage_bytes) if game.disk_usage_bytes > 0 else "Size unknown"
+        row = Gtk.Box(spacing=2)
+        row.append(Gtk.Label(label=size, xalign=0, hexpand=True, css_classes=["caption", "dim-label"]))
+        for icon, tooltip, action, style in (
+            ("media-playback-start-symbolic", "Play", on_launch, "accent"),
+            ("emblem-system-symbolic", "Settings & Artwork", on_configure, ""),
+            ("user-trash-symbolic", "Uninstall", on_delete, ""),
+        ):
+            button = Gtk.Button(icon_name=icon, tooltip_text=tooltip, css_classes=["flat", "card-button", *([style] if style else [])])
+            button.connect("clicked", lambda _button, action=action: action(self.game))
+            row.append(button)
+        self.append(row)
+
+    def _cover(self) -> Gtk.Widget:
+        path = self._resolve_cover_path(self.game)
+        if path:
+            picture = Gtk.Picture.new_for_filename(str(path))
+            picture.set_content_fit(Gtk.ContentFit.COVER)
+            picture.set_size_request(COVER_WIDTH, COVER_HEIGHT)
+            return picture
+        return Gtk.Label(
+            label=self.game.title, wrap=True, justify=Gtk.Justification.CENTER, lines=4,
+            ellipsize=Pango.EllipsizeMode.END, css_classes=["cover-placeholder-title"],
+        )
+
+    def _details(self, shares_with: list[str]) -> str:
+        game = self.game
+        lines = [game.title, f"Bottle: {game.bottle_name}"]
+        if shares_with:
+            lines.append(f"Shared with {', '.join(shares_with)}")
+        if game.uses_own_shortcut:
+            lines.append("Uses your own Steam shortcut")
+        if game.wrapper_applied:
+            lines.append("Steam keep-alive is on")
         if game.controller_template_path:
-            c_lbl = Gtk.Label(label="L4-R5 Paddles")
-            c_lbl.add_css_class("badge-pill")
-            c_lbl.add_css_class("badge-controller")
-            c_lbl.set_tooltip_text("Rear paddles pre-mapped: L4→A, L5→X, R4→B, R5→Y")
-            badges_box.append(c_lbl)
-
-        if badges_box.get_first_child() is not None:
-            self.append(badges_box)
-
-        # 4. Action Buttons Row (Launch via Steam, Configure .exe, Delete)
-        actions_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        actions_box.set_margin_top(4)
-
-        launch_btn = Gtk.Button()
-        launch_btn.set_hexpand(True)
-        launch_btn.add_css_class("suggested-action")
-        launch_content = Adw.ButtonContent()
-        launch_content.set_icon_name("media-playback-start-symbolic")
-        launch_content.set_label("Launch")
-        launch_btn.set_child(launch_content)
-        launch_btn.set_tooltip_text(f"Launch via Steam (steam://rungameid/{game.appid_64})")
-        launch_btn.connect("clicked", lambda *_: on_launch(self.game))
-        actions_box.append(launch_btn)
-
-        cfg_btn = Gtk.Button.new_from_icon_name("document-properties-symbolic")
-        cfg_btn.set_tooltip_text("Override Game .exe / Wrapper / Refresh Artwork")
-        cfg_btn.connect("clicked", lambda *_: on_configure(self.game))
-        actions_box.append(cfg_btn)
-
-        del_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
-        del_btn.add_css_class("destructive-action")
-        del_btn.set_tooltip_text("Uninstall Game, Delete Bottle & Clean Up Steam")
-        del_btn.connect("clicked", lambda *_: on_delete(self.game))
-        actions_box.append(del_btn)
-
-        self.append(actions_box)
+            lines.append("Back paddles are set up (L4→A, L5→X, R4→B, R5→Y)")
+        return "\n".join(lines)
 
     @staticmethod
     def _resolve_cover_path(game: InstalledGame) -> Path | None:
@@ -364,30 +310,22 @@ class ReconfigureGameDialog(Adw.Dialog):
         target_exe = self._custom_exe_path
         replace_own = self.replace_switch.get_active()
 
-        def _worker() -> None:
-            try:
-                updated = self.pipeline.reconfigure_game(
-                    self.game,
-                    new_exe_path=target_exe,
-                    launch_policy=policy,
-                    strip_overlay_preload=strip_overlay,
-                    refresh_artwork=refresh_art,
-                    replace_own_shortcut=replace_own,
-                )
-                err = ""
-            except Exception as exc:
-                updated = self.game
-                err = str(exc)
+        def done(updated: InstalledGame | None, error: str) -> None:
+            self._save_btn.set_sensitive(True)
+            if error or updated is None:
+                show_error(self, "Not Updated", error)
+            else:
+                self.on_updated(updated, f"Updated '{updated.title}'.")
+                self.close()
 
-            def _finish() -> bool:
-                self._save_btn.set_sensitive(True)
-                if err:
-                    show_error(self, "Not Updated", err)
-                else:
-                    self.on_updated(updated, f"Updated '{updated.title}'.")
-                    self.close()
-                return False
-
-            GLib.idle_add(_finish)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        run_async(
+            lambda: self.pipeline.reconfigure_game(
+                self.game,
+                new_exe_path=target_exe,
+                launch_policy=policy,
+                strip_overlay_preload=strip_overlay,
+                refresh_artwork=refresh_art,
+                replace_own_shortcut=replace_own,
+            ),
+            done,
+        )

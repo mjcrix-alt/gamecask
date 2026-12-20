@@ -4,9 +4,9 @@ and Mode B (Manual 1280x720 Virtual Desktop), real-time disk growth progress, an
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
-import threading
 from typing import Callable
 
 import gi
@@ -23,6 +23,7 @@ from core.installer import (
     format_byte_size,
     read_memory_status,
 )
+from core.limits import physical_cores
 from core.models import (
     ExeCandidate,
     InstalledGame,
@@ -34,6 +35,7 @@ from core.models import (
 )
 from core.pipeline import GamePipeline
 from core.steam import SteamManager
+from ui.background import ProgressDisplay, run_async
 from ui.messages import plain_toast
 from ui.settings_dialog import LAUNCH_POLICY_OPTIONS
 
@@ -72,10 +74,6 @@ class InstallRepackDialog(Adw.Dialog):
 
         self._repack_dir: Path | None = None
         self._setup_exe: Path | None = None
-        self._pulse_timer_id: int = 0
-        self._is_pulsing = False
-        self._step_pulse_timer_id: int = 0
-        self._is_step_pulsing = False
         self._running = False
         self._active_title = ""
 
@@ -91,10 +89,6 @@ class InstallRepackDialog(Adw.Dialog):
     @property
     def is_running(self) -> bool:
         return self._running
-
-    @property
-    def active_title(self) -> str:
-        return self._active_title
 
     # ------------------------------------------------------------------
     # UI Construction
@@ -215,13 +209,34 @@ class InstallRepackDialog(Adw.Dialog):
         self.ram_limit_switch.set_active(settings.limit_installer_ram)
         mode_group.add(self.ram_limit_switch)
 
+        cores = len(physical_cores())
+        memory_gb = max(4, round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024**3))
+        self.limit_row = Adw.ExpanderRow(
+            title="Keep PC Responsive",
+            subtitle="Limits what the installer can use, so you can keep doing other things. Installing takes longer.",
+            show_enable_switch=True,
+            enable_expansion=settings.limit_pc_usage,
+            expanded=settings.limit_pc_usage,
+        )
+        self.cores_row = Adw.SpinRow.new_with_range(1, cores, 1)
+        self.cores_row.set_title("Processor Cores")
+        self.cores_row.set_subtitle(f"This PC has {cores}")
+        self.cores_row.set_value(min(settings.max_cores, cores))
+        self.memory_row = Adw.SpinRow.new_with_range(3, memory_gb, 1)
+        self.memory_row.set_title("Memory (GB)")
+        self.memory_row.set_subtitle(f"This PC has {memory_gb}. Anything above the limit goes to swap, which is slower")
+        self.memory_row.set_value(min(settings.max_memory_gb, memory_gb))
+        self.limit_row.add_row(self.cores_row)
+        self.limit_row.add_row(self.memory_row)
+        mode_group.add(self.limit_row)
+
         # 3. Steam, Keep-Alive Wrapper, Artwork & Back Paddles
         steam_group = Adw.PreferencesGroup()
         steam_group.set_title("Steam &amp; Controller Automation")
         box.append(steam_group)
 
         self.policy_row = Adw.ComboRow()
-        self.policy_row.set_title("Steam Process Tracking &amp; Launch Method")
+        self.policy_row.set_title("Steam Process Tracking and Launch Method")
         self.policy_row.set_subtitle(
             "Auto-applies keep-alive + fresh wineserver script for Unreal Shipping / launcher games so Steam Controller stays active"
         )
@@ -301,6 +316,8 @@ class InstallRepackDialog(Adw.Dialog):
         self.step_progress_bar = Gtk.ProgressBar()
         self.step_progress_bar.set_show_text(True)
         step_box.append(self.step_progress_bar)
+        self._overall_progress = ProgressDisplay(self.progress_bar)
+        self._step_progress = ProgressDisplay(self.step_progress_bar)
         box.append(step_box)
 
         self.disk_growth_label = Gtk.Label(label="0 B unpacked")
@@ -469,45 +486,9 @@ class InstallRepackDialog(Adw.Dialog):
         if txt:
             self.bottle_row.set_text(sanitize_bottle_name(txt))
 
-    def _start_pulse(self) -> None:
-        if self._pulse_timer_id != 0:
-            return
-
-        def _tick() -> bool:
-            if not self._is_pulsing:
-                self._pulse_timer_id = 0
-                return False
-            self.progress_bar.pulse()
-            return True
-
-        self._is_pulsing = True
-        self._pulse_timer_id = GLib.timeout_add(110, _tick)
-
-    def _stop_pulse(self) -> None:
-        self._is_pulsing = False
-        if self._pulse_timer_id != 0:
-            GLib.source_remove(self._pulse_timer_id)
-            self._pulse_timer_id = 0
-
-    def _start_step_pulse(self) -> None:
-        if self._step_pulse_timer_id != 0:
-            return
-
-        def _tick() -> bool:
-            if not self._is_step_pulsing:
-                self._step_pulse_timer_id = 0
-                return False
-            self.step_progress_bar.pulse()
-            return True
-
-        self._is_step_pulsing = True
-        self._step_pulse_timer_id = GLib.timeout_add(110, _tick)
-
-    def _stop_step_pulse(self) -> None:
-        self._is_step_pulsing = False
-        if self._step_pulse_timer_id != 0:
-            GLib.source_remove(self._step_pulse_timer_id)
-            self._step_pulse_timer_id = 0
+    def _stop_progress(self) -> None:
+        self._overall_progress.stop()
+        self._step_progress.stop()
 
     def _update_stage_indicators(self, active_stage: int) -> None:
         # active_stage is 1..4
@@ -533,24 +514,8 @@ class InstallRepackDialog(Adw.Dialog):
             )
             self.disk_growth_label.set_label(prog.detail)
             self._update_stage_indicators(prog.stage_index)
-            if prog.fraction < 0:
-                self.progress_bar.set_text("Working…")
-                self._start_pulse()
-            else:
-                self._stop_pulse()
-                clamped = max(0.0, min(1.0, prog.fraction))
-                self.progress_bar.set_fraction(clamped)
-                self.progress_bar.set_text(f"{int(clamped * 100)}%")
-
-            if prog.step_fraction < 0:
-                self.step_progress_bar.set_text("Working…")
-                self._start_step_pulse()
-            else:
-                self._stop_step_pulse()
-                step_clamped = max(0.0, min(1.0, prog.step_fraction))
-                self.step_progress_bar.set_fraction(step_clamped)
-                self.step_progress_bar.set_text(f"{int(step_clamped * 100)}%")
-
+            self._overall_progress.show(prog.fraction)
+            self._step_progress.show(prog.step_fraction)
             if self.on_background_progress:
                 self.on_background_progress(self._active_title, prog)
             return False
@@ -603,6 +568,12 @@ class InstallRepackDialog(Adw.Dialog):
         mode = InstallMode.HEADLESS if self.mode_a_check.get_active() else InstallMode.MANUAL_VDESKTOP
         policy = LaunchPolicy(LAUNCH_POLICY_OPTIONS[self.policy_row.get_selected()][0])
 
+        settings = self.pipeline.config.settings
+        settings.limit_pc_usage = limited = self.limit_row.get_enable_expansion()
+        settings.max_cores = int(self.cores_row.get_value())
+        settings.max_memory_gb = int(self.memory_row.get_value())
+        self.pipeline.config.save_settings()
+
         req = InstallRequest(
             repack_dir=str(self._repack_dir),
             setup_exe=str(self._setup_exe),
@@ -613,6 +584,8 @@ class InstallRepackDialog(Adw.Dialog):
             download_artwork=self.artwork_row.get_active(),
             configure_controller=self.paddles_row.get_active(),
             limit_installer_ram=self.ram_limit_switch.get_active(),
+            max_cores=settings.max_cores if limited else 0,
+            max_memory_gb=settings.max_memory_gb if limited else 0,
             drive_root=self._drives[self.drive_row.get_selected()].key,
         )
 
@@ -626,39 +599,40 @@ class InstallRepackDialog(Adw.Dialog):
         if self.on_state_changed:
             self.on_state_changed(True, "")
 
-        def _worker() -> None:
-            try:
-                actual_bottle, bottle_path, install_dir, best_exe, candidates = (
-                    self.pipeline.run_unpack_phase(req, on_progress=self._on_progress_from_worker)
+        def install() -> tuple[InstalledGame, list[ExeCandidate]]:
+            bottle, bottle_path, install_dir, best_exe, candidates = self.pipeline.run_unpack_phase(
+                req, on_progress=self._on_progress_from_worker
+            )
+            if best_exe is None:
+                raise RuntimeError(
+                    f"Repack unpacked into '{bottle_path / 'drive_c'}', but no game .exe was found automatically. "
+                    "Check the install directory inside the Bottle."
                 )
-                if best_exe is None:
-                    raise RuntimeError(
-                        f"Repack unpacked into '{bottle_path / 'drive_c'}', but no game .exe was found automatically. "
-                        "Check the install directory inside the Bottle."
-                    )
-                installed = self.pipeline.finalize_steam_integration(
-                    request=req,
-                    bottle_name=actual_bottle,
-                    bottle_path=bottle_path,
-                    install_dir=install_dir,
-                    selected_exe=best_exe,
-                    candidates=candidates,
-                    on_progress=self._on_progress_from_worker,
-                )
-                GLib.idle_add(self._on_install_succeeded, installed, candidates)
-            except Exception as exc:
-                GLib.idle_add(self._on_install_failed, str(exc))
+            game = self.pipeline.finalize_steam_integration(
+                request=req,
+                bottle_name=bottle,
+                bottle_path=bottle_path,
+                install_dir=install_dir,
+                selected_exe=best_exe,
+                candidates=candidates,
+                on_progress=self._on_progress_from_worker,
+            )
+            return game, candidates
 
-        threading.Thread(target=_worker, daemon=True).start()
+        run_async(
+            install,
+            lambda result, error: (
+                self._on_install_succeeded(*result) if result else self._on_install_failed(error)
+            ),
+        )
 
     def _on_cancel_clicked(self, btn: Gtk.Button) -> None:
         btn.set_sensitive(False)
         self.disk_growth_label.set_label("Cancelling installation and stopping wineserver…")
         self.pipeline.cancel_active_install()
 
-    def _on_install_failed(self, error_msg: str) -> bool:
-        self._stop_pulse()
-        self._stop_step_pulse()
+    def _on_install_failed(self, error_msg: str) -> None:
+        self._stop_progress()
         self._running = False
         self.set_can_close(True)
         self.cancel_btn.set_sensitive(True)
@@ -666,15 +640,13 @@ class InstallRepackDialog(Adw.Dialog):
         self.toast_overlay.add_toast(plain_toast(error_msg))
         if self.on_state_changed:
             self.on_state_changed(False, error_msg)
-        return False
 
     def _on_install_succeeded(
         self,
         installed: InstalledGame,
         candidates: list[ExeCandidate],
-    ) -> bool:
-        self._stop_pulse()
-        self._stop_step_pulse()
+    ) -> None:
+        self._stop_progress()
         self._running = False
         self.set_can_close(True)
         if self.on_state_changed:
@@ -714,7 +686,6 @@ class InstallRepackDialog(Adw.Dialog):
 
         self.stack.set_visible_child_name("done")
         self.on_completed(installed)
-        return False
 
     def _on_done_exe_override_changed(self, *_args: object) -> None:
         if self._updating_exe_combo or not self._installed_game:
@@ -748,29 +719,16 @@ class InstallRepackDialog(Adw.Dialog):
         if not game or str(new_exe) == game.exe_path:
             return
 
-        def _worker() -> None:
-            try:
-                updated = self.pipeline.reconfigure_game(game, new_exe_path=new_exe)
-                err = ""
-            except Exception as exc:
-                updated = game
-                err = str(exc)
+        def done(updated: InstalledGame | None, error: str) -> None:
+            if updated is None:
+                self.toast_overlay.add_toast(plain_toast(f"Override failed: {error}"))
+                return
+            self._installed_game = updated
+            self._done_browse_row.set_subtitle(GLib.markup_escape_text(updated.exe_path))
+            self.toast_overlay.add_toast(plain_toast(f"Updated executable to '{new_exe.name}'."))
+            self.on_completed(updated)
 
-            def _done() -> bool:
-                if err:
-                    self.toast_overlay.add_toast(plain_toast(f"Override failed: {err}"))
-                else:
-                    self._installed_game = updated
-                    self._done_browse_row.set_subtitle(GLib.markup_escape_text(updated.exe_path))
-                    self.toast_overlay.add_toast(
-                        plain_toast(f"Updated executable to '{new_exe.name}'.")
-                    )
-                    self.on_completed(updated)
-                return False
-
-            GLib.idle_add(_done)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        run_async(lambda: self.pipeline.reconfigure_game(game, new_exe_path=new_exe), done)
 
     def _on_launch_now(self, *_args: object) -> None:
         if not self._installed_game:

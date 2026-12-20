@@ -79,6 +79,63 @@ def sanitize_steam_controller_app_key(app_name: str) -> str:
     return cleaned or "nonsteamgame"
 
 
+def _dpad(prefix: str, *, upper: bool) -> dict[str, str]:
+    names = {"dpad_north": "up", "dpad_south": "down", "dpad_east": "right", "dpad_west": "left"}
+    return {
+        key: f"xinput_button {(prefix + name).upper() if upper else prefix + name}" for key, name in names.items()
+    }
+
+
+# Each Steam Input group: (id, mode, {input: binding}, activator, settings)
+_GAMEPAD_GROUPS: tuple[tuple[str, str, dict[str, str], str, dict[str, str]], ...] = (
+    ("0", "four_buttons", {f"button_{b}": f"xinput_button {b.upper()}" for b in "abxy"}, "Full_Press", {}),
+    ("1", "dpad", _dpad("dpad_", upper=False), "Full_Press", {}),
+    ("2", "joystick_move", {"click": "xinput_button JOYSTICK_RIGHT"}, "Soft_Press", {}),
+    (
+        "3", "joystick_move", {"click": "xinput_button JOYSTICK_LEFT"}, "Full_Press",
+        {"deadzone_inner_radius": "7199"},
+    ),
+    ("4", "trigger", {}, "Full_Press", {"output_trigger": "1"}),
+    ("5", "trigger", {}, "Full_Press", {"output_trigger": "2"}),
+    ("8", "joystick_move", {"click": "xinput_button JOYSTICK_RIGHT"}, "Full_Press", {}),
+    ("9", "dpad", _dpad("dpad_", upper=True), "Full_Press", {"requires_click": "0"}),
+    ("12", "mouse_joystick", {"click": "xinput_button JOYSTICK_RIGHT"}, "Soft_Press", {}),
+    (
+        "7",
+        "switches",
+        {
+            "button_escape": "xinput_button start",
+            "button_menu": "xinput_button select",
+            "left_bumper": "xinput_button shoulder_left",
+            "right_bumper": "xinput_button shoulder_right",
+            **REAR_PADDLE_BINDINGS,
+        },
+        "Full_Press",
+        {},
+    ),
+)
+
+
+def _block(name: str, body: str, depth: int) -> str:
+    tabs = "\t" * depth
+    return f'{tabs}"{name}"\n{tabs}{{\n{body}{tabs}}}\n'
+
+
+def _group_vdf(
+    group_id: str, mode: str, inputs: dict[str, str], activator: str, settings: dict[str, str]
+) -> str:
+    buttons = ""
+    for name, binding in inputs.items():
+        body = "\t" * 7 + f'"binding"\t\t"{binding}, , "\n'
+        for depth, key in ((6, "bindings"), (5, activator), (4, "activators"), (3, name)):
+            body = _block(key, body, depth)
+        buttons += body
+    body = f'\t\t"id"\t\t"{group_id}"\n\t\t"mode"\t\t"{mode}"\n' + _block("inputs", buttons, 2)
+    if settings:
+        body += _block("settings", "".join(f'\t\t\t"{k}"\t\t"{v}"\n' for k, v in settings.items()), 2)
+    return _block("group", body, 1)
+
+
 def build_gamepad_paddles_vdf(
     *,
     controller_type: str = "controller_neptune",
@@ -98,6 +155,7 @@ def build_gamepad_paddles_vdf(
     if controller_type == "controller_triton":
         extra_headers += '\t"controller_caps"\t\t"1097187327"\n'
 
+    groups = "".join(_group_vdf(*group) for group in _GAMEPAD_GROUPS)
     return f""""controller_mappings"
 {{
 \t"version"\t\t"3"
@@ -115,415 +173,7 @@ def build_gamepad_paddles_vdf(
 \t\t\t"description"\t\t"Standard XInput Gamepad with rear grip buttons mapped: L4=button_A, L5=button_X, R4=button_B, R5=button_Y."
 \t\t}}
 \t}}
-\t"group"
-\t{{
-\t\t"id"\t\t"0"
-\t\t"mode"\t\t"four_buttons"
-\t\t"inputs"
-\t\t{{
-\t\t\t"button_a"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button A, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"button_b"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button B, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"button_x"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button X, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"button_y"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button Y, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t}}
-\t}}
-\t"group"
-\t{{
-\t\t"id"\t\t"1"
-\t\t"mode"\t\t"dpad"
-\t\t"inputs"
-\t\t{{
-\t\t\t"dpad_north"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button dpad_up, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"dpad_south"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button dpad_down, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"dpad_east"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button dpad_right, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"dpad_west"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button dpad_left, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t}}
-\t}}
-\t"group"
-\t{{
-\t\t"id"\t\t"2"
-\t\t"mode"\t\t"joystick_move"
-\t\t"inputs"
-\t\t{{
-\t\t\t"click"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Soft_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button JOYSTICK_RIGHT, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t}}
-\t}}
-\t"group"
-\t{{
-\t\t"id"\t\t"3"
-\t\t"mode"\t\t"joystick_move"
-\t\t"inputs"
-\t\t{{
-\t\t\t"click"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button JOYSTICK_LEFT, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t}}
-\t\t"settings"
-\t\t{{
-\t\t\t"deadzone_inner_radius"\t\t"7199"
-\t\t}}
-\t}}
-\t"group"
-\t{{
-\t\t"id"\t\t"4"
-\t\t"mode"\t\t"trigger"
-\t\t"inputs"
-\t\t{{
-\t\t}}
-\t\t"settings"
-\t\t{{
-\t\t\t"output_trigger"\t\t"1"
-\t\t}}
-\t}}
-\t"group"
-\t{{
-\t\t"id"\t\t"5"
-\t\t"mode"\t\t"trigger"
-\t\t"inputs"
-\t\t{{
-\t\t}}
-\t\t"settings"
-\t\t{{
-\t\t\t"output_trigger"\t\t"2"
-\t\t}}
-\t}}
-\t"group"
-\t{{
-\t\t"id"\t\t"8"
-\t\t"mode"\t\t"joystick_move"
-\t\t"inputs"
-\t\t{{
-\t\t\t"click"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button JOYSTICK_RIGHT, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t}}
-\t}}
-\t"group"
-\t{{
-\t\t"id"\t\t"9"
-\t\t"mode"\t\t"dpad"
-\t\t"inputs"
-\t\t{{
-\t\t\t"dpad_north"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button DPAD_UP, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"dpad_south"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button DPAD_DOWN, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"dpad_east"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button DPAD_RIGHT, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"dpad_west"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button DPAD_LEFT, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t}}
-\t\t"settings"
-\t\t{{
-\t\t\t"requires_click"\t\t"0"
-\t\t}}
-\t}}
-\t"group"
-\t{{
-\t\t"id"\t\t"12"
-\t\t"mode"\t\t"mouse_joystick"
-\t\t"inputs"
-\t\t{{
-\t\t\t"click"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Soft_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button JOYSTICK_RIGHT, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t}}
-\t}}
-\t"group"
-\t{{
-\t\t"id"\t\t"7"
-\t\t"mode"\t\t"switches"
-\t\t"inputs"
-\t\t{{
-\t\t\t"button_escape"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button start, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"button_menu"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button select, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"left_bumper"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button shoulder_left, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"right_bumper"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button shoulder_right, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"button_back_left_upper"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button A, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"button_back_left"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button X, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"button_back_right_upper"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button B, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t\t"button_back_right"
-\t\t\t{{
-\t\t\t\t"activators"
-\t\t\t\t{{
-\t\t\t\t\t"Full_Press"
-\t\t\t\t\t{{
-\t\t\t\t\t\t"bindings"
-\t\t\t\t\t\t{{
-\t\t\t\t\t\t\t"binding"\t\t"xinput_button Y, , "
-\t\t\t\t\t\t}}
-\t\t\t\t\t}}
-\t\t\t\t}}
-\t\t\t}}
-\t\t}}
-\t}}
-\t"preset"
+{groups}\t"preset"
 \t{{
 \t\t"id"\t\t"0"
 \t\t"name"\t\t"Default"

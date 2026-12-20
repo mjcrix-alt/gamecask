@@ -17,6 +17,7 @@ import time
 from typing import Callable
 
 from core.bottles import BottlesManager
+from core.limits import cpu_prefix, limit_flatpak_memory, scope_prefix
 from core.models import (
     ExeCandidate,
     InstallMode,
@@ -40,9 +41,6 @@ class InstallProgress:
     detail: str             # Sub-status message
     fraction: float         # Overall 0.0..1.0 (or < 0 for pulse mode)
     step_fraction: float = -1.0  # Current stage 0.0..1.0 (or < 0 for pulse mode)
-    installed_bytes: int = 0
-    estimated_total_bytes: int = 0
-    speed_bytes_per_sec: float = 0.0
 
 
 # Patterns excluded from primary game executable detection
@@ -402,11 +400,9 @@ class _ClsIniPatcher:
 
 
 class _PulseAudioMuter:
-    """Background watcher that mutes any PipeWire/PulseAudio sink-inputs belonging to Wine
-    installer processes (`setup.exe`, `setup.tmp`, `.tmp`) during Mode A installation.
+    """Mutes sound from the repack's installer, in case Wine's null audio driver is not used."""
 
-    Acts as defense-in-depth alongside Wine's null audio driver registry setting.
-    """
+    INSTALLER_NAMES = ("setup.exe", "setup.tmp")
 
     def __init__(self) -> None:
         self._stop = threading.Event()
@@ -414,62 +410,39 @@ class _PulseAudioMuter:
         self._pactl = shutil.which("pactl")
 
     def start(self) -> None:
-        if not self._pactl:
-            return
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, daemon=True)
-        self._thread.start()
+        if self._pactl:
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=2.0)
 
-    def _loop(self) -> None:
-        assert self._pactl is not None
-        while not self._stop.is_set():
-            try:
-                proc = subprocess.run(
-                    [self._pactl, "list", "sink-inputs"],
-                    capture_output=True,
-                    text=True,
-                    timeout=3,
-                    check=False,
-                )
-                current_id: str | None = None
-                block_lines: list[str] = []
-                for line in (proc.stdout or "").splitlines():
-                    m = re.match(r"^Sink Input #(\d+)", line.strip())
-                    if m:
-                        if current_id and self._is_installer_stream("\n".join(block_lines)):
-                            subprocess.run(
-                                [self._pactl, "set-sink-input-mute", current_id, "1"],
-                                capture_output=True,
-                                timeout=2,
-                                check=False,
-                            )
-                        current_id = m.group(1)
-                        block_lines = []
-                    else:
-                        block_lines.append(line)
-                if current_id and self._is_installer_stream("\n".join(block_lines)):
-                    subprocess.run(
-                        [self._pactl, "set-sink-input-mute", current_id, "1"],
-                        capture_output=True,
-                        timeout=2,
-                        check=False,
-                    )
-            except Exception:
-                pass
-            self._stop.wait(0.6)
+    def _pactl_run(self, *args: str) -> str:
+        return subprocess.run(
+            [self._pactl, *args],
+            env={**os.environ, "LC_ALL": "C"},
+            capture_output=True, text=True, timeout=3, check=False,
+        ).stdout
 
-    @staticmethod
-    def _is_installer_stream(block: str) -> bool:
-        low = block.lower()
-        return any(
-            tok in low
-            for tok in ("setup.exe", "setup.tmp", ".tmp", "inno", "cls-")
-        )
+    def _loop(self) -> None:
+        while not self._stop.wait(0.6):
+            try:
+                for stream_id in self.installer_streams(self._pactl_run("list", "sink-inputs")):
+                    self._pactl_run("set-sink-input-mute", stream_id, "1")
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+    @classmethod
+    def installer_streams(cls, listing: str) -> list[str]:
+        """IDs of streams whose program is the installer. Other programs are never matched."""
+        found = []
+        for block in re.split(r"(?m)^Sink Input #", listing)[1:]:
+            names = re.findall(r'application\.(?:name|process\.binary) = "([^"]*)"', block)
+            if any(name.lower() in cls.INSTALLER_NAMES for name in names):
+                found.append(block.split(None, 1)[0])
+        return found
 
 
 class RepackInstaller:
@@ -537,36 +510,17 @@ class RepackInstaller:
         clean_subdir = sanitize_windows_dir_name(request.install_subdir_name or request.game_title)
         target_dir = bottle_path / "drive_c" / "Games" / clean_subdir
         target_dir.parent.mkdir(parents=True, exist_ok=True)
-        windows_dir = f"C:\\Games\\{clean_subdir}"
 
-        estimated_bytes = estimate_unpacked_bytes(setup_exe.parent)
-        baseline_bottle_bytes = self.bottles.compute_directory_size(bottle_path / "drive_c")
-
-        if request.mode == InstallMode.HEADLESS:
-            self._execute_headless_mode(
-                setup_exe=setup_exe,
-                bottle_name=bottle_name,
-                bottle_path=bottle_path,
-                target_dir=target_dir,
-                windows_dir=windows_dir,
-                estimated_bytes=estimated_bytes,
-                baseline_bottle_bytes=baseline_bottle_bytes,
-                block_quicksfv=block_quicksfv,
-                limit_installer_ram=request.limit_installer_ram,
-                on_progress=on_progress,
-            )
-        else:
-            self._execute_manual_vdesktop_mode(
-                setup_exe=setup_exe,
-                bottle_name=bottle_name,
-                bottle_path=bottle_path,
-                target_dir=target_dir,
-                virtual_desktop_res=virtual_desktop_res,
-                estimated_bytes=estimated_bytes,
-                baseline_bottle_bytes=baseline_bottle_bytes,
-                limit_installer_ram=request.limit_installer_ram,
-                on_progress=on_progress,
-            )
+        self._run_setup(
+            request=request,
+            setup_exe=setup_exe,
+            bottle_name=bottle_name,
+            bottle_path=bottle_path,
+            target_dir=target_dir,
+            virtual_desktop_res=virtual_desktop_res,
+            block_quicksfv=block_quicksfv,
+            on_progress=on_progress,
+        )
 
         if self._cancel_event.is_set():
             raise InstallerError("Installation cancelled by user.")
@@ -575,232 +529,120 @@ class RepackInstaller:
         self.bottles.stop_bottle_wineserver(bottle_name, bottle_path)
         return target_dir
 
-    # ------------------------------------------------------------------
-    # Mode A: Headless / Silent Install
-    # ------------------------------------------------------------------
-
     @staticmethod
-    def _build_cpu_topology_env() -> dict[str, str]:
-        """Cap visible logical CPUs to at most 8 during Inno Setup / FreeArc unpacking
-        so `xtool` and `cls-*` don't hit 16-32 thread pipe contention under Wine.
+    def _cpu_topology_env(max_cores: int) -> dict[str, str]:
+        """Processors Wine should report. Unpackers start a thread for each, and more than 8 of
+        them fight over pipes under Wine.
         """
-        cpu_count = os.cpu_count() or 4
-        if cpu_count > 8:
-            cores = ",".join(str(i) for i in range(8))
-            return {"WINE_CPU_TOPOLOGY": f"8:{cores}"}
-        return {}
+        count = min(os.cpu_count() or 4, 8)
+        if max_cores:
+            count = min(count, max_cores * 2)
+        return {"WINE_CPU_TOPOLOGY": f"{count}:{','.join(map(str, range(count)))}"}
 
-    def _execute_headless_mode(
+    def _run_setup(
         self,
         *,
-        setup_exe: Path,
-        bottle_name: str,
-        bottle_path: Path,
-        target_dir: Path,
-        windows_dir: str,
-        estimated_bytes: int,
-        baseline_bottle_bytes: int,
-        block_quicksfv: bool,
-        limit_installer_ram: bool,
-        on_progress: Callable[[InstallProgress], None] | None,
-    ) -> None:
-        xvfb_bin = shutil.which("xvfb-run")
-        use_temp_vdesktop_fallback = xvfb_bin is None
-
-        # Ensure any previous wineserver stops before switching sync/audio registry settings
-        self.bottles.stop_bottle_wineserver(bottle_name, bottle_path)
-        self.bottles.set_installer_safe_sync_mode(bottle_name, True)
-
-        rollback_guards = self.bottles.apply_headless_installer_guards(
-            bottle_name,
-            mute_audio=True,
-            block_redists=True,
-            block_quicksfv=block_quicksfv,
-        )
-        if use_temp_vdesktop_fallback:
-            self.bottles.set_virtual_desktop(bottle_name, True, "1280x720")
-
-        muter = _PulseAudioMuter()
-        muter.start()
-        cls_patcher = _ClsIniPatcher(bottle_path) if limit_installer_ram else None
-        if cls_patcher:
-            cls_patcher.start()
-
-        try:
-            inno_flags = self.build_headless_inno_flags(windows_dir)
-            # Older bottles-cli releases pass args to a shell unquoted; newer ones quote them.
-            if not self.bottles.cli_quotes_run_args():
-                inno_flags = [shlex.quote(flag) for flag in inno_flags]
-            silent_env = {
-                "WINEDEBUG": "-all",
-                "WINEFSYNC": "0",
-                "WINEESYNC": "0",
-                "STAGING_SHARED_MEMORY": "0",
-                "PULSE_SINK": "gamecask_null_muted_sink",
-                **self._build_cpu_topology_env(),
-            }
-            cli_cmd = self.bottles.build_cli_command(
-                ["run", "-b", bottle_name, "-e", str(setup_exe), "--", *inno_flags],
-                extra_ro_paths=[setup_exe.parent],
-                disable_wayland=bool(xvfb_bin),
-                extra_env=silent_env,
-            )
-
-            proc_env = os.environ.copy()
-            proc_env.update(silent_env)
-
-            if xvfb_bin:
-                # Unset WAYLAND_DISPLAY so Wine renders strictly inside the hidden Xvfb X11 server
-                proc_env.pop("WAYLAND_DISPLAY", None)
-                full_cmd = [
-                    xvfb_bin,
-                    "-a",
-                    "-s",
-                    "-screen 0 1280x720x24 -nolisten tcp",
-                    *cli_cmd,
-                ]
-                mode_note = "Headless Xvfb + 2GB-safe unpacker"
-            else:
-                full_cmd = cli_cmd
-                mode_note = "Silent Inno Setup + 2GB-safe unpacker"
-
-            self._run_and_monitor_unpack(
-                cmd=full_cmd,
-                env=proc_env,
-                cwd=setup_exe.parent,
-                bottle_path=bottle_path,
-                target_dir=target_dir,
-                estimated_bytes=estimated_bytes,
-                baseline_bottle_bytes=baseline_bottle_bytes,
-                stage_title="Extracting Repack (Headless / Silent)",
-                mode_note=mode_note,
-                on_progress=on_progress,
-            )
-        finally:
-            if cls_patcher:
-                cls_patcher.stop()
-            muter.stop()
-            self.bottles.stop_bottle_wineserver(bottle_name, bottle_path)
-            self.bottles.remove_headless_installer_guards(bottle_name, rollback_guards)
-            if use_temp_vdesktop_fallback:
-                self.bottles.set_virtual_desktop(bottle_name, False)
-            self.bottles.set_installer_safe_sync_mode(bottle_name, False)
-
-    # ------------------------------------------------------------------
-    # Mode B: Manual Install (1280x720 Virtual Desktop)
-    # ------------------------------------------------------------------
-
-    def _execute_manual_vdesktop_mode(
-        self,
-        *,
+        request: InstallRequest,
         setup_exe: Path,
         bottle_name: str,
         bottle_path: Path,
         target_dir: Path,
         virtual_desktop_res: str,
-        estimated_bytes: int,
-        baseline_bottle_bytes: int,
-        limit_installer_ram: bool,
+        block_quicksfv: bool,
         on_progress: Callable[[InstallProgress], None] | None,
     ) -> None:
-        self.bottles.stop_bottle_wineserver(bottle_name, bottle_path)
-        self.bottles.set_installer_safe_sync_mode(bottle_name, True)
-        self.bottles.set_virtual_desktop(bottle_name, True, virtual_desktop_res)
-        # Still block bundled redist installers so they cannot corrupt Bottles' clean dependencies!
-        rollback_guards = self.bottles.apply_headless_installer_guards(
-            bottle_name,
-            mute_audio=False,
-            block_redists=True,
-            block_quicksfv=False,
+        """Run `setup.exe` silently on a hidden display, or in a contained window for manual installs."""
+        headless = request.mode == InstallMode.HEADLESS
+        xvfb_run = shutil.which("xvfb-run") if headless else None
+        setup_options = {
+            "mute_audio": headless,
+            "block_quicksfv": headless and block_quicksfv,
+            "desktop_res": None if xvfb_run else "1280x720" if headless else virtual_desktop_res,
+        }
+        env = {
+            "WINEFSYNC": "0",
+            "WINEESYNC": "0",
+            "STAGING_SHARED_MEMORY": "0",
+        }
+        env |= self._cpu_topology_env(request.max_cores)
+        flags: list[str] = []
+        if headless:
+            env |= {"WINEDEBUG": "-all", "PULSE_SINK": "gamecask_null_muted_sink"}
+            flags = self.build_headless_inno_flags(f"C:\\Games\\{target_dir.name}")
+            # Older bottles-cli releases pass args to a shell unquoted; newer ones quote them
+            if not self.bottles.cli_quotes_run_args():
+                flags = [shlex.quote(flag) for flag in flags]
+            stage_title = "Extracting Repack (Headless / Silent)"
+            note = "Hidden install" if xvfb_run else "Silent install"
+        else:
+            stage_title = f"Manual Install (Virtual Desktop {virtual_desktop_res})"
+            note = f"Recommended install path inside Wine: C:\\Games\\{target_dir.name}"
+
+        command = self.bottles.build_cli_command(
+            ["run", "-b", bottle_name, "-e", str(setup_exe), *(["--", *flags] if flags else [])],
+            extra_ro_paths=[setup_exe.parent],
+            disable_wayland=bool(xvfb_run),
+            extra_env=env,
         )
-        cls_patcher = _ClsIniPatcher(bottle_path) if limit_installer_ram else None
-        if cls_patcher:
-            cls_patcher.start()
+        process_env = {**os.environ, **env}
+        if xvfb_run:
+            # Without this, Wine could use the real Wayland desktop instead of the hidden display
+            process_env.pop("WAYLAND_DISPLAY", None)
+            command = [xvfb_run, "-a", "-s", "-screen 0 1280x720x24 -nolisten tcp", *command]
+        if request.max_memory_gb and not self.bottles.get_backend().is_flatpak:
+            command = scope_prefix(request.max_memory_gb) + command
+        if request.max_cores:
+            command = cpu_prefix(request.max_cores) + command
+
+        watchers: list[_PulseAudioMuter | _ClsIniPatcher] = []
+        if headless:
+            watchers.append(_PulseAudioMuter())
+        if request.limit_installer_ram:
+            watchers.append(_ClsIniPatcher(bottle_path))
         try:
-            manual_env = {
-                "WINEFSYNC": "0",
-                "WINEESYNC": "0",
-                "STAGING_SHARED_MEMORY": "0",
-                **self._build_cpu_topology_env(),
-            }
-            cli_cmd = self.bottles.build_cli_command(
-                ["run", "-b", bottle_name, "-e", str(setup_exe)],
-                extra_ro_paths=[setup_exe.parent],
-                extra_env=manual_env,
-            )
-            proc_env = os.environ.copy()
-            proc_env.update(manual_env)
+            self.bottles.prepare_for_setup(bottle_name, bottle_path, **setup_options)
+            for watcher in watchers:
+                watcher.start()
             self._run_and_monitor_unpack(
-                cmd=cli_cmd,
-                env=proc_env,
+                cmd=command,
+                env=process_env,
                 cwd=setup_exe.parent,
                 bottle_path=bottle_path,
                 target_dir=target_dir,
-                estimated_bytes=estimated_bytes,
-                baseline_bottle_bytes=baseline_bottle_bytes,
-                stage_title=f"Manual Install (Virtual Desktop {virtual_desktop_res})",
-                mode_note=f"Recommended install path inside Wine: C:\\Games\\{target_dir.name}",
+                estimated_bytes=estimate_unpacked_bytes(setup_exe.parent),
+                baseline_bottle_bytes=self.bottles.compute_directory_size(bottle_path / "drive_c"),
+                stage_title=stage_title,
+                mode_note=note,
+                max_memory_gb=request.max_memory_gb,
                 on_progress=on_progress,
             )
         finally:
-            if cls_patcher:
-                cls_patcher.stop()
+            for watcher in watchers:
+                watcher.stop()
             self.bottles.stop_bottle_wineserver(bottle_name, bottle_path)
-            self.bottles.remove_headless_installer_guards(bottle_name, rollback_guards)
-            self.bottles.set_virtual_desktop(bottle_name, False, virtual_desktop_res)
-            self.bottles.set_installer_safe_sync_mode(bottle_name, False)
+            self.bottles.restore_after_setup(bottle_name, bottle_path, **setup_options)
 
     # ------------------------------------------------------------------
     # Subprocess Runner & Live Disk-Growth Monitor
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _active_unpacker_tools(bottle_path: Path) -> list[str]:
-        """Return names of active subcompressor processes (`cls-*`, `srep`, `xtool`, `lolz`)
-        running inside `bottle_path` so the UI shows live decompression activity even while
-        blocks are buffered in RAM.
-        """
-        prefix_str = str(bottle_path)
-        proc_root = Path("/proc")
-        found: list[str] = []
-        if not proc_root.is_dir():
-            return found
-        tokens = ("xtool", "srep", "lolz", "lollypop", "magic2", "oo2reck", "pzlib", "ztool", "setup.tmp")
-        for entry in proc_root.iterdir():
+    def _setup_processes(bottle_path: Path) -> dict[int, str]:
+        """Running installer and unpacker processes in this Bottle, as `{pid: tool}`."""
+        wine_prefix = f"WINEPREFIX={bottle_path}".encode()
+        tools = ("xtool", "srep", "lolz", "lollypop", "magic2", "oo2reck", "pzlib", "ztool", "cls-", "setup.tmp", "setup.exe")
+        found: dict[int, str] = {}
+        for entry in Path("/proc").iterdir():
             if not entry.name.isdigit():
                 continue
             try:
                 cmdline = (entry / "cmdline").read_bytes().decode("utf-8", errors="ignore").lower()
-                matched = next((t for t in tokens if t in cmdline), None)
-                if not matched:
-                    continue
-                environ = (entry / "environ").read_bytes().decode("utf-8", errors="ignore")
-                if prefix_str in environ and matched not in found:
-                    found.append(matched)
+                tool = next((t for t in tools if t in cmdline), None)
+                if tool and wine_prefix in (entry / "environ").read_bytes().split(b"\0"):
+                    found[int(entry.name)] = tool
             except OSError:
                 continue
         return found
-
-    @staticmethod
-    def _installer_children_still_running(bottle_path: Path) -> bool:
-        """Check if Inno Setup's spawned `setup.tmp` / `_iu*.tmp` unpacker is still running inside this Bottle."""
-        prefix_str = str(bottle_path)
-        proc_root = Path("/proc")
-        if not proc_root.is_dir():
-            return False
-        for entry in proc_root.iterdir():
-            if not entry.name.isdigit():
-                continue
-            try:
-                cmdline = (entry / "cmdline").read_bytes().decode("utf-8", errors="ignore").lower()
-                if not any(tok in cmdline for tok in ("setup.exe", "setup.tmp", "cls-", "srep", "lolz", "oo2reck")):
-                    continue
-                environ = (entry / "environ").read_bytes().decode("utf-8", errors="ignore")
-                if prefix_str in environ:
-                    return True
-            except OSError:
-                continue
-        return False
 
     def _run_and_monitor_unpack(
         self,
@@ -814,6 +656,7 @@ class RepackInstaller:
         baseline_bottle_bytes: int,
         stage_title: str,
         mode_note: str,
+        max_memory_gb: int = 0,
         on_progress: Callable[[InstallProgress], None] | None,
     ) -> None:
         proc = subprocess.Popen(
@@ -848,6 +691,7 @@ class RepackInstaller:
         ema_speed = 0.0
         max_bytes_seen = 0
         last_growth_time = time.monotonic()
+        memory_limited = not max_memory_gb or not self.bottles.get_backend().is_flatpak
 
         while True:
             if self._cancel_event.is_set():
@@ -858,8 +702,12 @@ class RepackInstaller:
                 break
 
             ret = proc.poll()
-            still_unpacking = ret is None or self._installer_children_still_running(bottle_path)
+            processes = self._setup_processes(bottle_path)
+            still_unpacking = ret is None or bool(processes)
+            if not memory_limited:
+                memory_limited = any(limit_flatpak_memory(pid, max_memory_gb) for pid in processes)
 
+            scan_started = time.monotonic()
             # Measure live disk growth in `target_dir` (or overall `drive_c` growth if user picked a custom folder in Mode B)
             if target_dir.exists():
                 installed_bytes = self.bottles.compute_directory_size(target_dir)
@@ -868,6 +716,7 @@ class RepackInstaller:
                 installed_bytes = max(0, current_c - baseline_bottle_bytes)
 
             now = time.monotonic()
+            scan_seconds = now - scan_started
             dt = max(0.001, now - last_time)
             if dt >= 0.8:
                 inst_speed = max(0.0, (installed_bytes - last_bytes) / dt)
@@ -893,7 +742,7 @@ class RepackInstaller:
                     size_str = f"{format_byte_size(installed_bytes)} unpacked"
 
                 speed_str = f" • {format_byte_size(ema_speed)}/s" if ema_speed > 1024 else ""
-                active_tools = self._active_unpacker_tools(bottle_path)
+                active_tools = sorted(set(processes.values()) - {"setup.exe", "cls-"})
                 tools_str = f" • Active: {', '.join(active_tools)}" if active_tools else ""
                 mem_avail, swap_used = read_memory_status()
                 mem_str = f"\nFree RAM: {format_byte_size(mem_avail)} • Swap in use: {format_byte_size(swap_used)}"
@@ -912,15 +761,13 @@ class RepackInstaller:
                         detail=f"{size_str}{speed_str}{tools_str} — {mode_note}{mem_str}{stall_str}",
                         fraction=overall_fraction,
                         step_fraction=step_fraction,
-                        installed_bytes=installed_bytes,
-                        estimated_total_bytes=estimated_bytes,
-                        speed_bytes_per_sec=ema_speed,
                     )
                 )
 
             if not still_unpacking:
                 break
-            time.sleep(1.0)
+            # Measuring a big game on a slow drive takes time; do not let it compete with unpacking
+            self._cancel_event.wait(max(1.0, scan_seconds * 5))
 
         proc.wait(timeout=15)
         drain_thread.join(timeout=2.0)

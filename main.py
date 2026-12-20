@@ -35,8 +35,6 @@ class GameCaskApp(Adw.Application):
 
     def _load_css(self) -> None:
         css_path = Path(__file__).resolve().parent / "ui" / "style.css"
-        if not css_path.is_file():
-            return
         provider = Gtk.CssProvider()
         provider.load_from_path(str(css_path))
         display = Gdk.Display.get_default()

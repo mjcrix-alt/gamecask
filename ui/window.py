@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
-import threading
+from typing import Callable
+
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, GObject, Gtk
+from gi.repository import Adw, GObject, Gtk
 
+from core.bottles import BottlesError
 from core.config import ConfigManager
 from core.installer import InstallProgress, format_byte_size
 from core.models import InstalledGame
 from core.pipeline import GamePipeline
 from core.steam import SteamManager
+from ui.background import run_async
 from ui.messages import plain_toast, show_error
 from ui.storage_dialog import StorageDialog
 from ui.import_dialog import ImportDialog
@@ -40,6 +43,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._build_ui()
         self.refresh_library_view()
+        # Finding Bottles takes a moment, so do it before a window needs it
+        run_async(self.pipeline.list_drives, lambda _drives, _error: None)
         for warning in config.load_warnings:
             self.toast_overlay.add_toast(plain_toast(warning, timeout=0))
 
@@ -154,7 +159,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.flowbox = Gtk.FlowBox()
         self.flowbox.set_valign(Gtk.Align.START)
-        self.flowbox.set_max_children_per_line(6)
+        self.flowbox.set_max_children_per_line(20)
         self.flowbox.set_min_children_per_line(1)
         self.flowbox.set_column_spacing(16)
         self.flowbox.set_row_spacing(16)
@@ -250,7 +255,17 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_storage_clicked(self, *_args: object) -> None:
         if not self._is_busy():
-            StorageDialog(self.pipeline, self.refresh_library_view, self._set_working).present(self)
+            self._open(lambda: StorageDialog(self.pipeline, self.refresh_library_view, self._set_working))
+
+    def _open(self, make_dialog: Callable[[], Adw.Dialog]) -> Adw.Dialog | None:
+        """Open a dialog that needs Bottles, or explain why it cannot."""
+        try:
+            dialog = make_dialog()
+        except BottlesError as exc:
+            show_error(self, "Bottles Is Not Available", str(exc))
+            return None
+        dialog.present(self)
+        return dialog
 
     def _on_import_clicked(self, *_args: object) -> None:
         if not self._is_busy():
@@ -297,31 +312,25 @@ class MainWindow(Adw.ApplicationWindow):
                 if err_msg:
                     show_error(self, "Install Failed", err_msg)
 
-        dlg = InstallRepackDialog(
-            parent=self,
-            pipeline=self.pipeline,
-            on_completed=_after_install,
-            on_background_progress=_on_bg_progress,
-            on_state_changed=_on_state_changed,
+        self._active_install_dialog = self._open(
+            lambda: InstallRepackDialog(
+                parent=self,
+                pipeline=self.pipeline,
+                on_completed=_after_install,
+                on_background_progress=_on_bg_progress,
+                on_state_changed=_on_state_changed,
+            )
         )
-        self._active_install_dialog = dlg
-        dlg.present(self)
 
     def _on_refresh_sizes_clicked(self, btn: Gtk.Button) -> None:
         btn.set_sensitive(False)
 
-        def _worker() -> None:
-            self.pipeline.refresh_disk_sizes()
+        def done(_result: None, error: str) -> None:
+            btn.set_sensitive(True)
+            self.refresh_library_view()
+            self.toast_overlay.add_toast(plain_toast(error or "Updated game sizes."))
 
-            def _done() -> bool:
-                btn.set_sensitive(True)
-                self.refresh_library_view()
-                self.toast_overlay.add_toast(plain_toast("Updated Bottle disk usage."))
-                return False
-
-            GLib.idle_add(_done)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        run_async(self.pipeline.refresh_disk_sizes, done)
 
     def _on_launch_game(self, game: InstalledGame) -> None:
         try:
@@ -392,25 +401,13 @@ class MainWindow(Adw.ApplicationWindow):
             plain_toast(f"Uninstalling '{game.title}' and cleaning Bottle & Steam files…")
         )
 
-        def _worker() -> None:
-            err = ""
-            try:
-                self.pipeline.uninstall_game(game)
-            except Exception as exc:
-                err = str(exc)
+        def done(_result: None, error: str) -> None:
+            self.refresh_library_view()
+            if error:
+                show_error(self, "Uninstall Problem", error)
+                return
+            if not self.config.settings.auto_restart_steam and SteamManager.is_steam_running():
+                self.steam_banner.set_revealed(True)
+            self.toast_overlay.add_toast(plain_toast(f"Completely uninstalled '{game.title}'."))
 
-            def _done() -> bool:
-                self.refresh_library_view()
-                if err:
-                    show_error(self, "Uninstall Problem", err)
-                else:
-                    if not self.config.settings.auto_restart_steam and SteamManager.is_steam_running():
-                        self.steam_banner.set_revealed(True)
-                    self.toast_overlay.add_toast(
-                        plain_toast(f"Completely uninstalled '{game.title}'.")
-                    )
-                return False
-
-            GLib.idle_add(_done)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        run_async(lambda: self.pipeline.uninstall_game(game), done)

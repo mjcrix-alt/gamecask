@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 from typing import Callable
 
 import gi
@@ -13,6 +12,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from core.importer import ImportCandidate, SkippedItem
 from core.pipeline import GamePipeline
+from ui.background import run_async
 from ui.messages import show_error
 
 
@@ -39,18 +39,17 @@ class ImportDialog(Adw.Dialog):
         self.set_child(self.view)
 
         self._show_spinner("Looking for games…")
-        threading.Thread(target=self._scan, daemon=True).start()
+        run_async(self.pipeline.find_importable_games, self._scanned)
 
     def _show_spinner(self, text: str) -> None:
         self.status = Adw.StatusPage(title=text, child=Adw.Spinner(width_request=48, height_request=48))
         self.view.set_content(self.status)
 
-    def _scan(self) -> None:
-        try:
-            found, skipped = self.pipeline.find_importable_games()
-            GLib.idle_add(self._show_results, found, skipped)
-        except Exception as exc:
-            GLib.idle_add(self._show_message, "Could Not Look for Games", str(exc))
+    def _scanned(self, result: tuple[list[ImportCandidate], list[SkippedItem]] | None, error: str) -> None:
+        if result is None:
+            self._show_message("Could Not Look for Games", error)
+        else:
+            self._show_results(*result)
 
     def _show_message(self, title: str, text: str) -> None:
         self.view.set_content(
@@ -114,18 +113,13 @@ class ImportDialog(Adw.Dialog):
         self.on_working(True)
         self._show_spinner("Importing…")
 
-        def worker() -> None:
-            try:
-                _, errors = self.pipeline.import_games(
-                    chosen,
-                    lambda text: GLib.idle_add(self.status.set_title, GLib.markup_escape_text(text)),
-                    replace_own_shortcuts=replace,
-                )
-            except Exception as exc:
-                errors = [str(exc)]
-            GLib.idle_add(self._finish, errors)
+        def on_status(text: str) -> None:
+            GLib.idle_add(self.status.set_title, GLib.markup_escape_text(text))
 
-        threading.Thread(target=worker, daemon=True).start()
+        run_async(
+            lambda: self.pipeline.import_games(chosen, on_status, replace_own_shortcuts=replace),
+            lambda result, error: self._finish(result[1] if result else [error]),
+        )
 
     def _finish(self, errors: list[str]) -> None:
         parent = self.get_root()

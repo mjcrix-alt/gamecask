@@ -16,6 +16,7 @@ from core.installer import format_byte_size
 from core.models import InstalledGame
 from core.pipeline import GamePipeline
 from core.storage import Drive, drive_for
+from ui.background import run_async
 from ui.messages import show_error
 
 
@@ -45,13 +46,7 @@ class StorageDialog(Adw.Dialog):
         self._show_drives()
         self.spinner.set_visible(True)
 
-        def worker() -> None:
-            try:
-                self.pipeline.refresh_disk_sizes()
-            finally:
-                GLib.idle_add(self._measured)
-
-        threading.Thread(target=worker, daemon=True).start()
+        run_async(self.pipeline.refresh_disk_sizes, lambda _result, _error: self._measured())
 
     def _measured(self) -> None:
         self.spinner.set_visible(False)
@@ -165,25 +160,20 @@ class StorageDialog(Adw.Dialog):
                 else f"{format_byte_size(done)} of {format_byte_size(total)}"
             )
 
-        def worker() -> None:
-            heading, text = "", ""
-            try:
-                text = self.pipeline.move_game(
-                    game, drive,
-                    on_progress=lambda done, total: GLib.idle_add(show, done, total),
-                    is_cancelled=self._cancel.is_set,
-                )
-                heading = "Game Moved"
-            except Exception as exc:
-                if not self._cancel.is_set():
-                    heading, text = "Game Not Moved", str(exc)
-            GLib.idle_add(finish, heading, text)
-
-        def finish(heading: str, text: str) -> None:
+        def done(warning: str | None, error: str) -> None:
             self.on_working(False)
             self.set_can_close(True)
             self._reload()
-            if text:
-                show_error(self, heading, text)
+            if error and not self._cancel.is_set():
+                show_error(self, "Game Not Moved", error)
+            elif warning:
+                show_error(self, "Game Moved", warning)
 
-        threading.Thread(target=worker, daemon=True).start()
+        run_async(
+            lambda: self.pipeline.move_game(
+                game, drive,
+                on_progress=lambda copied, total: GLib.idle_add(show, copied, total),
+                is_cancelled=self._cancel.is_set,
+            ),
+            done,
+        )

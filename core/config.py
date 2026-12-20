@@ -9,7 +9,6 @@ import shutil
 import tempfile
 import threading
 import time
-from typing import Callable
 
 from core.models import AppSettings, InstalledGame
 
@@ -47,7 +46,6 @@ class ConfigManager:
         self.settings_path = self.config_dir / "settings.json"
         self.library_path = self.data_dir / "library.json"
         self._lock = threading.RLock()
-        self._listeners: list[Callable[[], None]] = []
         self.load_warnings: list[str] = []
 
         self.config_dir.mkdir(parents=True, exist_ok=True)
@@ -56,17 +54,6 @@ class ConfigManager:
 
         self.settings: AppSettings = self._load_settings()
         self.games: list[InstalledGame] = self._load_library()
-
-    def add_listener(self, callback: Callable[[], None]) -> None:
-        with self._lock:
-            self._listeners.append(callback)
-
-    def _notify(self) -> None:
-        for cb in list(self._listeners):
-            try:
-                cb()
-            except Exception:
-                pass
 
     def _atomic_write_json(self, path: Path, payload: object, mode: int = 0o644) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,7 +93,6 @@ class ConfigManager:
                 self.settings = settings
             # Restrict permissions to user-only since settings contain SteamGridDB API key
             self._atomic_write_json(self.settings_path, self.settings.to_dict(), mode=0o600)
-        self._notify()
 
     def _load_library(self) -> list[InstalledGame]:
         if not self.library_path.is_file():
@@ -124,7 +110,6 @@ class ConfigManager:
         with self._lock:
             payload = [g.to_dict() for g in self.games]
             self._atomic_write_json(self.library_path, payload, mode=0o644)
-        self._notify()
 
     def upsert_game(self, game: InstalledGame) -> None:
         with self._lock:
@@ -147,11 +132,4 @@ class ConfigManager:
                     removed = self.games.pop(idx)
                     self.save_library()
                     return removed
-        return None
-
-    def get_game(self, game_id: str) -> InstalledGame | None:
-        with self._lock:
-            for g in self.games:
-                if g.id == game_id:
-                    return g
         return None

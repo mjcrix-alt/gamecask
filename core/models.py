@@ -129,7 +129,6 @@ class WrapperAnalysis:
     reason: str
     primary_exe: str
     launch_exe: str
-    tracked_exe_names: list[str] = field(default_factory=list)
     game_pattern: str = ""
     has_unreal_shipping: bool = False
     has_launcher_stub: bool = False
@@ -151,6 +150,8 @@ class InstallRequest:
     configure_controller: bool = True
     strip_overlay_preload: bool = False
     limit_installer_ram: bool = True
+    max_cores: int = 0  # 0 means no limit
+    max_memory_gb: int = 0  # 0 means no limit
     drive_root: str = ""  # Mount point to install to; empty means the normal Bottles folder
 
     def __post_init__(self) -> None:
@@ -182,7 +183,6 @@ class InstalledGame:
     hero_path: str = ""
     logo_path: str = ""
     controller_template_path: str = ""
-    controller_autosave_dir: str = ""
     disk_usage_bytes: int = 0
     uses_own_shortcut: bool = False  # Imported with a Steam shortcut the user made
     installed_at: str = field(
@@ -213,6 +213,9 @@ class AppSettings:
     auto_restart_steam: bool = True
     block_quicksfv_headless: bool = True
     limit_installer_ram: bool = True
+    limit_pc_usage: bool = True
+    max_cores: int = 2
+    max_memory_gb: int = 6
     virtual_desktop_res: str = "1280x720"
     baseline_dependencies: list[str] = field(
         default_factory=lambda: list(DEFAULT_BASELINE_DEPS)
