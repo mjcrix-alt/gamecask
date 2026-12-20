@@ -306,7 +306,7 @@ class SettingsDialog(Adw.PreferencesDialog):
             self.sources_group.remove(row)
         self._source_rows.clear()
         for url in self.config.settings.catalog_sources:
-            row = Adw.ActionRow(title=url)
+            row = Adw.ActionRow(title=GLib.markup_escape_text(url))
             remove_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
             remove_btn.set_valign(Gtk.Align.CENTER)
             remove_btn.add_css_class("flat")

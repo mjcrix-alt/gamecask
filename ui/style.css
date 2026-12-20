@@ -5,6 +5,11 @@
     background: alpha(@accent_bg_color, 0.2);
 }
 
+.discover-cover {
+    border-radius: 6px;
+    background: alpha(@accent_bg_color, 0.2);
+}
+
 .cover-placeholder-title {
     font-weight: 800;
     font-size: 13pt;

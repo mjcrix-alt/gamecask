@@ -113,6 +113,56 @@ class CatalogTests(unittest.TestCase):
     def test_search_missing_db_returns_empty(self) -> None:
         self.assertEqual(search(db_path=self.db), [])
 
+    def sync_titles(self, *titles: str, date: str = "") -> None:
+        entries = [{"title": t, "uploadDate": date, "uris": []} for t in titles]
+        self.sync("https://t.example/cat.json", payload=entries)
+
+    def titles(self, *args, **kwargs) -> list[str]:
+        return [e["title"] for e in search(*args, db_path=self.db, **kwargs)]
+
+    def test_sort_orders(self) -> None:
+        self.sync_titles("banana", "Cherry", date="2025-01-01")
+        self.sync_titles("Apple", date="2024-01-01")
+        self.assertEqual(self.titles(sort="newest"), ["Cherry", "banana", "Apple"])
+        self.assertEqual(self.titles(), self.titles(sort="newest"))
+        self.assertEqual(self.titles(sort="title"), ["Apple", "banana", "Cherry"])
+        with self.assertRaises(ValueError):
+            search(sort="id; DROP TABLE entries", db_path=self.db)
+
+    def test_pages_cover_every_entry_once(self) -> None:
+        names = [f"Game {i:03}" for i in range(65)]
+        self.sync_titles(*names)
+        for sort in ("newest", "title"):
+            pages = [self.titles(limit=50, offset=o, sort=sort) for o in (0, 50, 100)]
+            self.assertEqual([len(p) for p in pages], [50, 15, 0])
+            self.assertEqual(sorted(pages[0] + pages[1]), names)
+
+    def test_count(self) -> None:
+        self.assertEqual(catalog.count(db_path=self.db), 0)
+        self.sync_titles("Batman One", "BATMAN Two", "Other")
+        self.assertEqual(catalog.count(db_path=self.db), 3)
+        self.assertEqual(catalog.count("batman", db_path=self.db), 2)
+        self.assertEqual(catalog.count("nope", db_path=self.db), 0)
+
+    def test_like_wildcards_are_literal(self) -> None:
+        self.sync_titles("100% Orange", "100 Orange", "snake_case", "snakeXcase", "back\\slash")
+        for query, expected in (("%", "100% Orange"), ("0% o", "100% Orange"), ("_", "snake_case"), ("\\", "back\\slash")):
+            with self.subTest(query=query):
+                self.assertEqual(self.titles(query), [expected])
+                self.assertEqual(catalog.count(query, db_path=self.db), 1)
+
+    def test_format_upload_date(self) -> None:
+        for value, expected in (
+            ("2025-02-17T14:15:39.461Z", "Feb 17, 2025"),
+            ("2025-02-07", "Feb 7, 2025"),
+            ("", ""),
+            ("  ", ""),
+            ("last Tuesday", "last Tuesday"),
+            ("2025-13-45", "2025-13-45"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(catalog.format_upload_date(value), expected)
+
     def test_get_entry_parses_uris(self) -> None:
         self.sync("https://a.example/cat.json")
         entry = get_entry(1, db_path=self.db)
