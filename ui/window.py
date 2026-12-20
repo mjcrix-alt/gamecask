@@ -15,7 +15,7 @@ from gi.repository import Adw, GLib, GObject, Gtk
 from core.bottles import BottlesError
 from core.catalog import DEFAULT_DB_PATH
 from core.config import ConfigManager
-from core.downloader import DownloadManager, DownloaderError, ProxyConfig
+from core.downloader import DownloadItem, DownloadManager, DownloaderError, ProxyConfig
 from core.installer import InstallProgress, format_byte_size
 from core.models import InstalledGame
 from core.pipeline import GamePipeline
@@ -205,7 +205,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.discover_tab, "discover", "Discover", "system-software-install-symbolic"
         )
 
-        self.downloads_tab = DownloadsTab(lambda: self._downloads_manager)
+        self.downloads_tab = DownloadsTab(
+            lambda: self._downloads_manager,
+            on_install=self._on_install_from_download,
+        )
         self.view_stack.add_titled_with_icon(
             self.downloads_tab, "downloads", "Downloads", "folder-download-symbolic"
         )
@@ -249,9 +252,12 @@ class MainWindow(Adw.ApplicationWindow):
                 return None
         return self._downloads_manager
 
-    def _on_download_complete(self, item) -> None:
+    def _on_download_complete(self, item: DownloadItem) -> None:
         self.downloads_tab.schedule_refresh()
-        GLib.idle_add(self.toast_overlay.add_toast, plain_toast(f"Finished downloading: {item.name or item.id[:8]}"))
+        toast = plain_toast(f"Finished downloading: {item.name or item.id[:8]}")
+        toast.set_button_label("Install")
+        toast.connect("button-clicked", lambda *_: self._on_install_from_download(item))
+        GLib.idle_add(self.toast_overlay.add_toast, toast)
 
     def _on_visible_child_changed(self, *_args: object) -> None:
         name = self.view_stack.get_visible_child_name()
@@ -406,6 +412,20 @@ class MainWindow(Adw.ApplicationWindow):
             self._active_install_dialog.present(self)
 
     def _on_install_clicked(self, *_args: object) -> None:
+        self._open_install_dialog()
+
+    def _on_install_from_download(self, item: DownloadItem) -> None:
+        folder = Path(item.save_path)
+        if not folder.is_dir():
+            show_error(
+                self,
+                "Download Folder Not Found",
+                f"Could not find '{folder}'. It may have been moved or deleted.",
+            )
+            return
+        self._open_install_dialog(initial_folder=folder)
+
+    def _open_install_dialog(self, initial_folder: Path | None = None) -> None:
         if self._active_install_dialog is not None and self._active_install_dialog.is_running:
             self._active_install_dialog.present(self)
             return
@@ -441,6 +461,7 @@ class MainWindow(Adw.ApplicationWindow):
                 on_completed=_after_install,
                 on_background_progress=_on_bg_progress,
                 on_state_changed=_on_state_changed,
+                initial_folder=initial_folder,
             )
         )
 

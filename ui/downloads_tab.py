@@ -10,7 +10,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
-from core.downloader import DownloadManager, DownloaderError
+from core.downloader import DownloadItem, DownloadManager, DownloaderError
 from core.installer import format_byte_size
 from ui.messages import show_error
 
@@ -29,11 +29,19 @@ _STATE_LABELS = {
 class DownloadRow(Gtk.Box):
     """One download: title, progress bar, stats line, and action buttons."""
 
-    def __init__(self, manager: DownloadManager) -> None:
+    def __init__(
+        self,
+        manager: DownloadManager,
+        on_changed: Callable[[], None] | None = None,
+        on_install: Callable[[DownloadItem], None] | None = None,
+    ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_bottom=6)
         self.manager = manager
         self.download_id = ""
         self._is_paused = False
+        self.on_changed = on_changed
+        self.on_install = on_install
+        self._item: DownloadItem | None = None
 
         header = Gtk.Box(spacing=8)
         self.title_label = Gtk.Label(xalign=0, hexpand=True, ellipsize=3, css_classes=["heading"])
@@ -47,8 +55,15 @@ class DownloadRow(Gtk.Box):
         self.append(self.progress_bar)
 
         footer = Gtk.Box(spacing=8)
-        self.stats_label = Gtk.Label(xalign=0, css_classes=["caption", "dim-label"])
+        self.stats_label = Gtk.Label(xalign=0, hexpand=True, css_classes=["caption", "dim-label"])
         footer.append(self.stats_label)
+
+        self.install_btn = Gtk.Button(label="Install")
+        self.install_btn.add_css_class("suggested-action")
+        self.install_btn.set_tooltip_text("Install this downloaded repack")
+        self.install_btn.set_visible(False)
+        self.install_btn.connect("clicked", lambda *_: self.on_install(self._item))
+        footer.append(self.install_btn)
 
         self.pause_btn = Gtk.Button.new_from_icon_name("media-playback-pause-symbolic")
         self.pause_btn.set_tooltip_text("Pause")
@@ -75,8 +90,12 @@ class DownloadRow(Gtk.Box):
                 self.manager.cancel(self.download_id)
         except DownloaderError as exc:
             show_error(self.get_root() or self, "Download Error", str(exc))
+            return
+        if self.on_changed:
+            self.on_changed()
 
-    def update(self, item) -> None:
+    def update(self, item: DownloadItem) -> None:
+        self._item = item
         self.download_id = item.id
         self.title_label.set_text(item.name or item.id[:8])
         self.state_label.set_text(_STATE_LABELS.get(item.state, item.state))
@@ -99,12 +118,18 @@ class DownloadRow(Gtk.Box):
         self.pause_btn.set_visible(not finished)
         self.cancel_btn.set_visible(item.state != "cancelled")
         self.progress_bar.set_show_text(finished and item.progress >= 1.0)
+        self.install_btn.set_visible(item.state == "completed" and self.on_install is not None)
 
 
 class DownloadsTab(Adw.Bin):
-    def __init__(self, get_manager: Callable[[], DownloadManager | None]) -> None:
+    def __init__(
+        self,
+        get_manager: Callable[[], DownloadManager | None],
+        on_install: Callable[[DownloadItem], None] | None = None,
+    ) -> None:
         super().__init__()
         self.get_manager = get_manager
+        self.on_install = on_install
         self._rows: dict[str, DownloadRow] = {}
         self._refresh_scheduled = False
 
@@ -149,7 +174,11 @@ class DownloadsTab(Adw.Bin):
         for item in items:
             row = self._rows.get(item.id)
             if row is None:
-                row = DownloadRow(manager)
+                row = DownloadRow(
+                    manager,
+                    on_changed=self.schedule_refresh,
+                    on_install=self.on_install,
+                )
                 self._rows[item.id] = row
                 self.list_box.append(row)
             row.update(item)

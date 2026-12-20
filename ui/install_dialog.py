@@ -464,6 +464,7 @@ class InstallRepackDialog(Adw.Dialog):
         dlg.select_folder(self._parent_win, None, _chosen)
 
     def _apply_selected_folder(self, folder: Path) -> None:
+        folder = resolve_repack_folder(folder)
         setup = find_setup_exe(folder)
         if not setup:
             self.toast_overlay.add_toast(
