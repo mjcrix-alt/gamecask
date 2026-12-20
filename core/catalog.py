@@ -11,6 +11,8 @@ import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +28,9 @@ CREATE TABLE IF NOT EXISTS entries (
     source_url TEXT NOT NULL,
     source_name TEXT NOT NULL DEFAULT '',
     UNIQUE (source_url, title)
-)
+);
+CREATE INDEX IF NOT EXISTS entries_upload_date_id ON entries (upload_date DESC, id DESC);
+CREATE INDEX IF NOT EXISTS entries_source_url ON entries (source_url);
 """
 
 
@@ -38,12 +42,20 @@ def _resolve_db_path(db_path: Path | str | None) -> Path:
     return Path(db_path) if db_path is not None else DEFAULT_DB_PATH
 
 
-def _connect(db_path: Path | str | None = None) -> sqlite3.Connection:
+@contextmanager
+def _connect(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection]:
     path = _resolve_db_path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db(db_path: Path | str | None = None) -> Path:
@@ -138,7 +150,6 @@ def sync_source(url: str, db_path: Path | str | None = None, timeout: int = 15) 
                 ),
             )
             synced += 1
-        conn.commit()
     return synced
 
 
@@ -194,3 +205,13 @@ def list_sources(db_path: Path | str | None = None) -> list[dict]:
             """
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def remove_source(url: str, db_path: Path | str | None = None) -> int:
+    """Delete every entry synced from `url`. Returns how many rows were deleted."""
+    path = _resolve_db_path(db_path)
+    if not path.exists():
+        return 0
+    with _connect(path) as conn:
+        cursor = conn.execute("DELETE FROM entries WHERE source_url = ?", (url,))
+    return cursor.rowcount

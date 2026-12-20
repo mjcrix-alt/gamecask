@@ -7,15 +7,16 @@ import json
 import tempfile
 import unittest
 import urllib.error
-from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
+from core import catalog
 from core.catalog import (
     CatalogError,
     get_entry,
     init_db,
     list_sources,
+    remove_source,
     search,
     sync_source,
 )
@@ -180,9 +181,24 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(CatalogError, "Unsupported"):
             sync_source("ftp://a.example/cat.json", db_path=self.db)
 
-    def test_default_db_path_can_be_overridden_by_constructor(self) -> None:
-        # Sanity: passing no db_path uses the documented default location.
-        path = init_db()
-        self.addCleanup(path.unlink, missing_ok=True)
-        self.assertTrue(path.is_absolute())
-        self.assertEqual(path.name, "catalog.db")
+    def test_default_db_path_is_used_when_no_path_is_given(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        default = Path(tmp.name) / "catalog.db"
+        with mock.patch.object(catalog, "DEFAULT_DB_PATH", default):
+            path = init_db()
+        self.assertEqual(path, default)
+        self.assertTrue(path.exists())
+
+    def test_remove_source_deletes_only_that_sources_entries(self) -> None:
+        self.sync("https://a.example/cat.json")
+        self.assertEqual(remove_source("https://a.example/cat.json", db_path=self.db), 2)
+        self.assertEqual(search(db_path=self.db), [])
+        self.assertEqual(list_sources(self.db), [])
+
+    def test_remove_source_unknown_source_or_missing_db_returns_zero(self) -> None:
+        self.sync("https://a.example/cat.json")
+        self.assertEqual(remove_source("https://nope.example/cat.json", db_path=self.db), 0)
+        missing = Path(tempfile.gettempdir()) / "no-such-catalog-db.db"
+        self.assertFalse(missing.exists())
+        self.assertEqual(remove_source("https://a.example/cat.json", db_path=missing), 0)
