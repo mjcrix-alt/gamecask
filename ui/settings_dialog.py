@@ -245,7 +245,9 @@ class SettingsDialog(Adw.PreferencesDialog):
 
         self.add_source_row = Adw.EntryRow()
         self.add_source_row.set_title("Add Catalog Source URL")
-        self.add_source_row.connect("activate", self._on_add_source)
+        self.add_source_row.set_show_apply_button(True)
+        self.add_source_row.connect("apply", self._on_add_source)
+        self.add_source_row.connect("entry-activated", self._on_add_source)
         catalog_group.add(self.add_source_row)
 
         self.downloads_dir_row = Adw.EntryRow()
@@ -335,7 +337,7 @@ class SettingsDialog(Adw.PreferencesDialog):
         dialog = Gtk.FileDialog.new()
         dialog.set_title("Choose Downloads Folder")
         dialog.set_initial_folder(Gio.File.new_for_path(self.downloads_dir_row.get_text()))
-        dialog.select_folder(self, None, self._on_downloads_dir_chosen)
+        dialog.select_folder(self.get_root(), None, self._on_downloads_dir_chosen)
 
     def _on_downloads_dir_chosen(self, dialog: Gtk.FileDialog, result) -> None:
         try:

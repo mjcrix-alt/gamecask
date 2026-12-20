@@ -133,7 +133,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         # Navigation stack: Library, Discover, Downloads
         self.view_stack = Adw.ViewStack()
-        self.view_stack.set_transition_type(Adw.ViewStackTransitionType.SLIDE_LEFT_RIGHT)
+        self.view_stack.set_enable_transitions(True)
 
         # Library content: Empty State vs Populated Grid
         self.library_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)

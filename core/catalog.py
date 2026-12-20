@@ -70,7 +70,7 @@ def _fetch_json(url: str, timeout: int) -> Any:
     scheme = urllib.parse.urlsplit(url).scheme.lower()
     if scheme not in ("http", "https"):
         raise CatalogError(f"Unsupported catalog URL scheme: {scheme or url!r}")
-    request = urllib.request.Request(url, headers={"User-Agent": "GameCask"})
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
