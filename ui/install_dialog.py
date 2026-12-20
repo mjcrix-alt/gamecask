@@ -47,6 +47,19 @@ STAGE_TITLES: tuple[str, ...] = (
 )
 
 
+def resolve_repack_folder(folder: Path) -> Path:
+    """Return `folder` if it directly contains setup.exe, or its single subdirectory if setup.exe lives there."""
+    if find_setup_exe(folder):
+        return folder
+    try:
+        subdirs = [p for p in folder.iterdir() if p.is_dir() and not p.name.startswith(".")]
+    except OSError:
+        return folder
+    if len(subdirs) == 1 and find_setup_exe(subdirs[0]):
+        return subdirs[0]
+    return folder
+
+
 class InstallRepackDialog(Adw.Dialog):
     """Multi-step libadwaita installation dialog."""
 
