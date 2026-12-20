@@ -31,8 +31,6 @@ class FakeHandle:
     def __init__(self, manager: FakeSession):
         self.manager = manager
         self.paused = False
-        self.cancelled = False
-        self.files_deleted = False
         self.status_obj = FakeStatus()
 
     def pause(self):
@@ -41,16 +39,17 @@ class FakeHandle:
     def resume(self):
         self.paused = False
 
-    def cancel(self):
-        self.cancelled = True
-
-    def delete_files(self):
-        self.files_deleted = True
-
     def status(self):
         if self.manager.fail_with:
             raise RuntimeError(self.manager.fail_with)
         return self.status_obj
+
+
+class FakeAddParams:
+    def __init__(self, uri):
+        self.uri = uri
+        self.save_path = None
+        self.name = ""
 
 
 class FakeSession:
@@ -59,14 +58,23 @@ class FakeSession:
         self.handles: list[FakeHandle] = []
         self.fail_with: str | None = None
         self.add_errors: list[Exception] = []
+        self.removed: list[tuple[FakeHandle, int | None]] = []
+        self.remove_errors: list[Exception] = []
 
-    def async_add_torrent(self, params):
+    def add_torrent(self, params):
         if self.add_errors:
             raise self.add_errors.pop(0)
         handle = FakeHandle(self)
         handle.add_params = params
         self.handles.append(handle)
         return handle
+
+    def remove_torrent(self, handle, flags=None):
+        if self.remove_errors:
+            raise self.remove_errors.pop(0)
+        self.removed.append((handle, flags))
+        if handle in self.handles:
+            self.handles.remove(handle)
 
 
 class FakeLtModule:
@@ -79,6 +87,11 @@ class FakeLtModule:
         s.add_errors = list(self.add_errors)
         self.sessions.append(s)
         return s
+
+
+class FakeParseModule(FakeLtModule):
+    def parse_magnet_uri(self, uri):
+        return FakeAddParams(uri)
 
 
 def make_manager(on_progress=None, on_complete=None, lt_module=None, **kwargs):
@@ -131,8 +144,28 @@ class TestAddMagnet(unittest.TestCase):
                 self.assertEqual(status.uri, "magnet:?xt=urn:btih:abc")
                 self.assertEqual(status.save_path, Path(tmp))
                 session = manager._session
-                self.assertEqual(session.handles[0].add_params["url"], "magnet:?xt=urn:btih:abc")
-                self.assertEqual(session.handles[0].add_params["save_path"], str(Path(tmp)))
+                params = session.handles[0].add_params
+                self.assertEqual(getattr(params, "uri", params.get("url")), "magnet:?xt=urn:btih:abc")
+                self.assertEqual(getattr(params, "save_path", params.get("save_path")), str(Path(tmp)))
+            finally:
+                manager.stop()
+
+    def test_add_magnet_uses_parse_magnet_uri_when_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = make_manager(lt_module=FakeParseModule())
+            manager.start()
+            try:
+                download_id = manager.add_magnet(
+                    "magnet:?xt=urn:btih:abc", Path(tmp), name="My Torrent"
+                )
+                session = manager._session
+                self.assertEqual(len(session.handles), 1)
+                params = session.handles[0].add_params
+                self.assertIsInstance(params, FakeAddParams)
+                self.assertEqual(params.uri, "magnet:?xt=urn:btih:abc")
+                self.assertEqual(params.save_path, str(Path(tmp)))
+                self.assertEqual(params.name, "My Torrent")
+                self.assertIsNotNone(manager.get_status(download_id))
             finally:
                 manager.stop()
 
@@ -231,24 +264,34 @@ class TestPauseResumeCancel(unittest.TestCase):
             manager.start()
             try:
                 download_id = manager.add_magnet("magnet:?xt=urn:btih:abc", Path(tmp))
+                handle = manager._session.handles[0]
                 manager.cancel(download_id)
                 self.assertEqual(manager.get_status(download_id).state, "cancelled")
-                handle = manager._session.handles[0]
-                self.assertTrue(handle.cancelled)
-                self.assertFalse(handle.files_deleted)
+                self.assertEqual(len(manager._session.removed), 1)
+                removed_handle, flags = manager._session.removed[0]
+                self.assertIs(removed_handle, handle)
+                self.assertIsNone(flags)
+                self.assertNotIn(download_id, manager._handles)
+                self.assertEqual(manager._session.handles, [])
             finally:
                 manager.stop()
 
     def test_cancel_with_delete(self):
         with tempfile.TemporaryDirectory() as tmp:
-            manager = make_manager()
+            lt = FakeParseModule()
+            options_t = type("options_t", (), {"delete_files": 1})
+            lt.options_t = options_t
+            manager = make_manager(lt_module=lt)
             manager.start()
             try:
                 download_id = manager.add_magnet("magnet:?xt=urn:btih:abc", Path(tmp))
-                manager.cancel(download_id, delete_files=True)
                 handle = manager._session.handles[0]
-                self.assertTrue(handle.cancelled)
-                self.assertTrue(handle.files_deleted)
+                manager.cancel(download_id, delete_files=True)
+                self.assertEqual(len(manager._session.removed), 1)
+                removed_handle, flags = manager._session.removed[0]
+                self.assertIs(removed_handle, handle)
+                self.assertEqual(flags, 1)
+                self.assertNotIn(download_id, manager._handles)
             finally:
                 manager.stop()
 
@@ -312,9 +355,13 @@ class TestOnComplete(unittest.TestCase):
                 time.sleep(0.2)
                 with lock:
                     self.assertEqual(len(completions), 1)
-                # handle should be removed from the session and stopped
+                # handle should be removed from the session without deleting files
                 self.assertNotIn(download_id, manager._handles)
-                self.assertTrue(handle.paused or handle.cancelled)
+                self.assertTrue(handle.paused)
+                self.assertEqual(len(manager._session.removed), 1)
+                removed_handle, flags = manager._session.removed[0]
+                self.assertIs(removed_handle, handle)
+                self.assertIsNone(flags)
             finally:
                 manager.stop()
 

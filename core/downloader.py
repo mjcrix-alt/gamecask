@@ -64,6 +64,7 @@ class DownloadManager:
         self._on_progress = on_progress
         self._on_complete = on_complete
         self._lt_module = lt_module
+        self._lt = None
         self._session_settings = dict(session_settings or {})
         self._poll_interval = poll_interval
 
@@ -90,6 +91,7 @@ class DownloadManager:
                         "or your distro's python3-libtorrent package) before starting downloads."
                     )
                 lt = globals()["lt"]
+            self._lt = lt
             self._session = lt.session(self._session_settings or {})
             self._stop_event.clear()
             self._thread = threading.Thread(target=self._poll_loop, name="downloader-poll", daemon=True)
@@ -127,13 +129,23 @@ class DownloadManager:
         with self._lock:
             if self._session is None:
                 raise DownloaderError("DownloadManager session is not running; call start() first.")
-            add_params = {
-                "save_path": str(save_path),
-                "url": uri,
-                "name": name,
-            }
+            parse_magnet_uri = getattr(self._lt, "parse_magnet_uri", None)
+            if parse_magnet_uri is not None:
+                params = parse_magnet_uri(uri)
+                params.save_path = str(save_path)
+                if name:
+                    try:
+                        params.name = name
+                    except Exception:
+                        pass  # some bindings make add_torrent_params fields read-only
+            else:
+                params = {
+                    "save_path": str(save_path),
+                    "url": uri,
+                    "name": name,
+                }
             try:
-                handle = self._session.async_add_torrent(add_params)
+                handle = self._session.add_torrent(params)
             except Exception as exc:  # libtorrent raises its own error types
                 raise DownloaderError(f"Failed to add magnet: {exc}") from exc
             self._items[download_id] = item
@@ -174,12 +186,19 @@ class DownloadManager:
             item = self._require_item(download_id)
             if item.state in _TERMINAL_STATES:
                 return
-            handle = self._handles.get(download_id)
+            handle = self._handles.pop(download_id, None)
             if handle is not None:
+                flag = None
+                if delete_files:
+                    options_t = getattr(self._lt, "options_t", None)
+                    flag = getattr(options_t, "delete_files", None)
+                    if flag is None:
+                        flag = getattr(getattr(self._lt, "session", None), "delete_files", 1)
                 try:
-                    if delete_files:
-                        handle.delete_files()  # libtorrent clears files on unfail/remove when flagged
-                    handle.cancel()
+                    if flag is None:
+                        self._session.remove_torrent(handle)
+                    else:
+                        self._session.remove_torrent(handle, flag)
                 except Exception as exc:
                     raise DownloaderError(f"Failed to cancel {download_id}: {exc}") from exc
             item.state = "cancelled"
@@ -238,16 +257,16 @@ class DownloadManager:
                 item.error = str(exc)
             return
 
-        progress = float(getattr(status, "progress", 0.0))
-        item.progress = progress
-        item.download_rate = int(getattr(status, "download_rate", 0) or 0)
-        item.total_bytes = int(getattr(status, "total_wanted", 0) or 0)
-        item.downloaded_bytes = int(getattr(status, "total_downloaded", 0) or 0)
-        item.num_peers = int(getattr(status, "num_peers", 0) or 0)
-
-        handle_name = getattr(status, "name", "") or ""
-        if handle_name:
-            item.name = handle_name
+        with self._lock:
+            item.progress = float(getattr(status, "progress", 0.0))
+            item.download_rate = int(getattr(status, "download_rate", 0) or 0)
+            item.total_bytes = int(getattr(status, "total_wanted", 0) or 0)
+            item.downloaded_bytes = int(getattr(status, "total_downloaded", 0) or 0)
+            item.num_peers = int(getattr(status, "num_peers", 0) or 0)
+            handle_name = getattr(status, "name", "") or ""
+            if handle_name:
+                item.name = handle_name
+            progress = item.progress
 
         error = getattr(status, "error", None)
         if error:
@@ -268,7 +287,7 @@ class DownloadManager:
             if handle is not None:
                 try:
                     handle.pause()
-                    handle.cancel()
+                    self._session.remove_torrent(handle)
                 except Exception:
                     pass  # best effort teardown after completion
             if self._on_complete is not None:
