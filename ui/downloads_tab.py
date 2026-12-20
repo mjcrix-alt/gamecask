@@ -33,6 +33,7 @@ class DownloadRow(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_bottom=6)
         self.manager = manager
         self.download_id = ""
+        self._is_paused = False
 
         header = Gtk.Box(spacing=8)
         self.title_label = Gtk.Label(xalign=0, hexpand=True, ellipsize=3, css_classes=["heading"])
@@ -66,7 +67,10 @@ class DownloadRow(Gtk.Box):
     def _act(self, action: str) -> None:
         try:
             if action == "pause":
-                self.manager.pause(self.download_id)
+                if self._is_paused:
+                    self.manager.resume(self.download_id)
+                else:
+                    self.manager.pause(self.download_id)
             else:
                 self.manager.cancel(self.download_id)
         except DownloaderError as exc:
@@ -88,6 +92,7 @@ class DownloadRow(Gtk.Box):
         self.stats_label.set_text(" • ".join(stats))
 
         is_paused = item.state == "paused"
+        self._is_paused = is_paused
         self.pause_btn.set_icon_name("media-playback-start-symbolic" if is_paused else "media-playback-pause-symbolic")
         self.pause_btn.set_tooltip_text("Resume" if is_paused else "Pause")
         finished = item.state in ("completed", "cancelled")
@@ -107,21 +112,21 @@ class DownloadsTab(Adw.Bin):
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0, margin_top=12, margin_start=12, margin_end=12)
         scrolled.set_child(self.list_box)
-        self.set_child(scrolled)
 
         self.status = Adw.StatusPage(
             icon_name="folder-download-symbolic",
             title="No Downloads Yet",
             description="Find games in the Discover tab and start a download.",
         )
-        self._set_empty(True)
+
+        self._stack = Gtk.Stack()
+        self._stack.add_named(self.status, "empty")
+        self._stack.add_named(scrolled, "list")
+        self._stack.set_visible_child_name("empty")
+        self.set_child(self._stack)
 
     def _set_empty(self, empty: bool) -> None:
-        if empty:
-            self.list_box.set_visible(False)
-            self.list_box.append(self.status)
-        else:
-            self.status.set_visible(False)
+        self._stack.set_visible_child_name("empty" if empty else "list")
 
     # ------------------------------------------------------------------ refresh
 

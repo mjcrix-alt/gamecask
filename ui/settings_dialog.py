@@ -8,7 +8,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from core.bottles import BottlesManager
 from core.config import ConfigManager
@@ -239,7 +239,8 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.sources_group.set_description(
             "JSON catalog URLs synced from the Discover tab."
         )
-        catalog_group.add(self.sources_group)
+        page.add(self.sources_group)
+        self._source_rows: list[Adw.ActionRow] = []
         self._rebuild_source_rows()
 
         self.add_source_row = Adw.EntryRow()
@@ -299,8 +300,9 @@ class SettingsDialog(Adw.PreferencesDialog):
         proxy_group.add(self.proxy_password_row)
 
     def _rebuild_source_rows(self) -> None:
-        for child in list(self.sources_group.get_children()):
-            self.sources_group.remove(child)
+        for row in self._source_rows:
+            self.sources_group.remove(row)
+        self._source_rows.clear()
         for url in self.config.settings.catalog_sources:
             row = Adw.ActionRow(title=url)
             remove_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
@@ -310,6 +312,7 @@ class SettingsDialog(Adw.PreferencesDialog):
             remove_btn.connect("clicked", self._on_remove_source, url)
             row.add_suffix(remove_btn)
             self.sources_group.add(row)
+            self._source_rows.append(row)
 
     def _on_add_source(self, entry_row: Adw.EntryRow) -> None:
         url = entry_row.get_text().strip()
@@ -331,12 +334,12 @@ class SettingsDialog(Adw.PreferencesDialog):
     def _on_browse_downloads_dir(self, _button: Gtk.Button) -> None:
         dialog = Gtk.FileDialog.new()
         dialog.set_title("Choose Downloads Folder")
-        dialog.set_initial_folder(GLib.File.new_for_path(self.downloads_dir_row.get_text()))
-        dialog.open(self, None, self._on_downloads_dir_chosen)
+        dialog.set_initial_folder(Gio.File.new_for_path(self.downloads_dir_row.get_text()))
+        dialog.select_folder(self, None, self._on_downloads_dir_chosen)
 
     def _on_downloads_dir_chosen(self, dialog: Gtk.FileDialog, result) -> None:
         try:
-            folder = dialog.open_finish(result)
+            folder = dialog.select_folder_finish(result)
         except GLib.Error:
             return  # dialog cancelled
         if folder is not None:

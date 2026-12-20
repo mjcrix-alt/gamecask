@@ -10,7 +10,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GObject, Gtk
+from gi.repository import Adw, GLib, GObject, Gtk
 
 from core.bottles import BottlesError
 from core.catalog import DEFAULT_DB_PATH
@@ -195,12 +195,17 @@ class MainWindow(Adw.ApplicationWindow):
             self.library_box, "library", "Library", "view-grid-symbolic"
         )
 
-        self.discover_tab = DiscoverTab(config, self._get_downloads_manager, db_path=DEFAULT_DB_PATH)
+        self.discover_tab = DiscoverTab(
+            self.config,
+            self._get_downloads_manager,
+            on_toast=lambda msg: self.toast_overlay.add_toast(plain_toast(msg)),
+            db_path=DEFAULT_DB_PATH,
+        )
         self.view_stack.add_titled_with_icon(
             self.discover_tab, "discover", "Discover", "system-software-install-symbolic"
         )
 
-        self.downloads_tab = DownloadsTab(self._get_downloads_manager)
+        self.downloads_tab = DownloadsTab(lambda: self._downloads_manager)
         self.view_stack.add_titled_with_icon(
             self.downloads_tab, "downloads", "Downloads", "folder-download-symbolic"
         )
@@ -232,7 +237,7 @@ class MainWindow(Adw.ApplicationWindow):
                 password=s.proxy_password,
             )
             self._downloads_manager = DownloadManager(
-                on_progress=self.downloads_tab.schedule_refresh,
+                on_progress=lambda _item: self.downloads_tab.schedule_refresh(),
                 on_complete=self._on_download_complete,
                 proxy=proxy,
             )
@@ -246,7 +251,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_download_complete(self, item) -> None:
         self.downloads_tab.schedule_refresh()
-        self.toast_overlay.add_toast(plain_toast(f"Finished downloading: {item.name or item.id[:8]}"))
+        GLib.idle_add(self.toast_overlay.add_toast, plain_toast(f"Finished downloading: {item.name or item.id[:8]}"))
 
     def _on_visible_child_changed(self, *_args: object) -> None:
         name = self.view_stack.get_visible_child_name()
@@ -315,9 +320,9 @@ class MainWindow(Adw.ApplicationWindow):
         if empty_page is not None:
             empty_page.set_visible(name == "empty")
         if scrolled is not None:
-            scrolled.set_visible(name == "library" and self.flowbox.get_child_count() > 0)
+            scrolled.set_visible(name == "library" and self.flowbox.get_first_child() is not None)
         if footer is not None:
-            footer.set_visible(name == "library" and self.flowbox.get_child_count() > 0)
+            footer.set_visible(name == "library" and self.flowbox.get_first_child() is not None)
 
     # ------------------------------------------------------------------
     # Actions
@@ -379,15 +384,18 @@ class MainWindow(Adw.ApplicationWindow):
         if manager is None:
             return
         s = self.config.settings
-        manager.apply_proxy(
-            ProxyConfig(
-                enabled=s.proxy_enabled,
-                host=s.proxy_host,
-                port=s.proxy_port,
-                username=s.proxy_username,
-                password=s.proxy_password,
+        try:
+            manager.apply_proxy(
+                ProxyConfig(
+                    enabled=s.proxy_enabled,
+                    host=s.proxy_host,
+                    port=s.proxy_port,
+                    username=s.proxy_username,
+                    password=s.proxy_password,
+                )
             )
-        )
+        except DownloaderError:
+            pass
 
     def _on_settings_closed(self, *_args: object) -> None:
         self.downloads_tab.schedule_refresh()

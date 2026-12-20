@@ -23,11 +23,13 @@ class DiscoverTab(Adw.Bin):
         self,
         config: ConfigManager,
         get_downloads_manager: Callable[[], DownloadManager],
+        on_toast: Callable[[str], None] | None = None,
         db_path: Path | None = None,
     ) -> None:
         super().__init__()
         self.config = config
         self.get_downloads_manager = get_downloads_manager
+        self.on_toast = on_toast
         self.db_path = db_path or catalog.DEFAULT_DB_PATH
         self._entries: list[dict] = []
 
@@ -127,8 +129,8 @@ class DiscoverTab(Adw.Bin):
                 show_error(parent, "Sync Failed", error)
             elif errors:
                 show_error(parent, "Sync Finished With Problems", "\n\n".join(errors))
-            else:
-                self.add_toast(plain_toast("Catalog sync complete."))
+            elif self.on_toast:
+                self.on_toast("Catalog sync complete.")
             self.refresh()
 
         run_async(sync_all, done)
@@ -141,6 +143,8 @@ class DiscoverTab(Adw.Bin):
 
         try:
             manager = self.get_downloads_manager()
+            if manager is None:
+                return
             manager.add_magnet(
                 magnets[0],
                 Path(self.config.settings.downloads_dir) / entry["title"],
@@ -149,4 +153,5 @@ class DiscoverTab(Adw.Bin):
         except DownloaderError as exc:
             show_error(self.get_root() or self, "Could Not Start Download", str(exc))
             return
-        self.add_toast(plain_toast(f"Downloading: {entry['title']}"))
+        if self.on_toast:
+            self.on_toast(f"Downloading: {entry['title']}")
