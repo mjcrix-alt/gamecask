@@ -32,6 +32,14 @@ class GameCaskApp(Adw.Application):
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
         self._load_css()
+        self._load_icon()
+
+    def _load_icon(self) -> None:
+        display = Gdk.Display.get_default()
+        if display is not None:
+            icons = Path(__file__).resolve().parent / "icons"
+            Gtk.IconTheme.get_for_display(display).add_search_path(str(icons))
+        Gtk.Window.set_default_icon_name(APP_ID)
 
     def _load_css(self) -> None:
         css_path = Path(__file__).resolve().parent / "ui" / "style.css"

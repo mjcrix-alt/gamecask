@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff9a5a"/>
+      <stop offset="0.5" stop-color="#f4506c"/>
+      <stop offset="1" stop-color="#b534b8"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+    <filter id="glow" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="2.4"/>
+    </filter>
+  </defs>
+
+  <rect x="10" y="13" width="108" height="108" rx="28" fill="#000" opacity="0.28" filter="url(#shadow)"/>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg)"/>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#sheen)"/>
+
+  <!-- cask: lid, then three bands from top to bottom -->
+  <ellipse cx="64" cy="34" rx="25" ry="8" fill="#fff"/>
+  <path d="M38 39 Q64 53 90 39 Q92.5 43.5 94 49 Q64 62 34 49 Q35.5 43.5 38 39 Z" fill="#fff" opacity="0.78"/>
+  <path d="M33 53.5 Q64 67 95 53.5 Q97.5 66 95 78.5 Q64 92 33 78.5 Q30.5 66 33 53.5 Z" fill="#fff"/>
+  <path d="M34 83 Q64 96 94 83 Q92 90 89 95.5 Q64 107 39 95.5 Q36 90 34 83 Z" fill="#fff" opacity="0.6"/>
+
+  <!-- play button -->
+  <path d="M58 64.5 V82.5 L74 73.5 Z" fill="#ff5d73" opacity="0.6" filter="url(#glow)"/>
+  <path d="M58 65.5 V81.5 L72.5 73.5 Z" fill="#ee3f68" stroke="#ee3f68" stroke-width="3" stroke-linejoin="round"/>
+</svg>

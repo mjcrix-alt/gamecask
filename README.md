@@ -64,6 +64,7 @@ gamecask/
 ├── requirements.txt             # Python package list
 ├── install-fedora-deps.sh       # Fedora package setup
 ├── gamecask.desktop
+├── icons/                       # App icon, in colour and one-colour versions
 ├── core/
 │   ├── models.py                # Dataclasses & repack title sanitizer
 │   ├── config.py                # Persistent settings & library JSON store
@@ -104,6 +105,13 @@ gamecask/
 ```
 
 This installs the GTK 4, libadwaita and Python packages from Fedora's repositories, plus `xvfb-run` for hidden installs. It also installs Bottles, unless the Flatpak or Fedora version is already there.
+
+To add GameCask and its icon to your app menu (edit the two paths in `gamecask.desktop` if the project is somewhere else):
+
+```bash
+mkdir -p ~/.local/share/applications
+cp gamecask.desktop ~/.local/share/applications/io.github.mjcrix.GameCask.desktop
+```
 
 ### 2. Run the Application
 
