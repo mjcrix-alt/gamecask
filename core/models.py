@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+import os
 import re
 from typing import Any
 import uuid
@@ -220,6 +221,13 @@ class AppSettings:
     baseline_dependencies: list[str] = field(
         default_factory=lambda: list(DEFAULT_BASELINE_DEPS)
     )
+    catalog_sources: list[str] = field(default_factory=list)
+    downloads_dir: str = os.path.expanduser("~/Downloads/GameCask")
+    proxy_enabled: bool = False
+    proxy_host: str = ""
+    proxy_port: int = 1080
+    proxy_username: str = ""
+    proxy_password: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

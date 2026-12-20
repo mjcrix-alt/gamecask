@@ -1,4 +1,4 @@
-"""Settings dialog (`Adw.PreferencesDialog`) for SteamGridDB, Bottles, Steam, and Controller config."""
+"""Settings dialog (`Adw.PreferencesDialog`) for SteamGridDB, Bottles, Steam, Catalog, and Controller config."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from core.models import LaunchPolicy
 from core.steam import SteamManager
 from core.steamgriddb import SteamGridDBClient
 from ui.background import run_async
-from ui.messages import plain_toast
+from ui.messages import plain_toast, show_error
 
 BACKEND_OPTIONS: list[tuple[str, str]] = [
     ("auto", "Auto-Detect (Native or Flatpak)"),
@@ -224,6 +224,130 @@ class SettingsDialog(Adw.PreferencesDialog):
         self.auto_restart_steam_row.connect("notify::active", self._on_any_changed)
         steam_group.add(self.auto_restart_steam_row)
 
+        # --------------------------------------------------------------
+        # Group 4: Catalog Downloads & SOCKS5 Proxy
+        # --------------------------------------------------------------
+        catalog_group = Adw.PreferencesGroup()
+        catalog_group.set_title("Catalog &amp; Downloads")
+        catalog_group.set_description(
+            "Where Discover finds torrents, and where downloads are saved."
+        )
+        page.add(catalog_group)
+
+        self.sources_group = Adw.PreferencesGroup()
+        self.sources_group.set_title("Catalog Sources")
+        self.sources_group.set_description(
+            "JSON catalog URLs synced from the Discover tab."
+        )
+        catalog_group.add(self.sources_group)
+        self._rebuild_source_rows()
+
+        self.add_source_row = Adw.EntryRow()
+        self.add_source_row.set_title("Add Catalog Source URL")
+        self.add_source_row.connect("activate", self._on_add_source)
+        catalog_group.add(self.add_source_row)
+
+        self.downloads_dir_row = Adw.EntryRow()
+        self.downloads_dir_row.set_title("Downloads Folder")
+        self.downloads_dir_row.set_text(settings.downloads_dir)
+        self.downloads_dir_row.connect("changed", self._on_any_changed)
+        browse_btn = Gtk.Button.new_from_icon_name("folder-open-symbolic")
+        browse_btn.set_valign(Gtk.Align.CENTER)
+        browse_btn.add_css_class("flat")
+        browse_btn.set_tooltip_text("Choose a downloads folder")
+        browse_btn.connect("clicked", self._on_browse_downloads_dir)
+        self.downloads_dir_row.add_suffix(browse_btn)
+        catalog_group.add(self.downloads_dir_row)
+
+        proxy_group = Adw.PreferencesGroup()
+        proxy_group.set_title("SOCKS5 Proxy")
+        proxy_group.set_description(
+            "Routes all torrent traffic (peers, trackers, and lookups) through a SOCKS5 proxy, e.g. a local VPN client. "
+            "Only applies to downloads started after changing these settings."
+        )
+        page.add(proxy_group)
+
+        self.proxy_enabled_row = Adw.SwitchRow()
+        self.proxy_enabled_row.set_title("Enable SOCKS5 Proxy")
+        self.proxy_enabled_row.set_active(settings.proxy_enabled)
+        self.proxy_enabled_row.connect("notify::active", self._on_any_changed)
+        proxy_group.add(self.proxy_enabled_row)
+
+        self.proxy_host_row = Adw.EntryRow()
+        self.proxy_host_row.set_title("Proxy Host")
+        self.proxy_host_row.set_text(settings.proxy_host)
+        self.proxy_host_row.connect("changed", self._on_any_changed)
+        proxy_group.add(self.proxy_host_row)
+
+        self.proxy_port_row = Adw.EntryRow()
+        self.proxy_port_row.set_title("Proxy Port")
+        self.proxy_port_row.set_input_purpose(Gtk.InputPurpose.NUMBER)
+        self.proxy_port_row.set_text(str(settings.proxy_port))
+        self.proxy_port_row.connect("changed", self._on_any_changed)
+        proxy_group.add(self.proxy_port_row)
+
+        self.proxy_username_row = Adw.EntryRow()
+        self.proxy_username_row.set_title("Proxy Username (optional)")
+        self.proxy_username_row.set_text(settings.proxy_username)
+        self.proxy_username_row.connect("changed", self._on_any_changed)
+        proxy_group.add(self.proxy_username_row)
+
+        self.proxy_password_row = Adw.PasswordEntryRow()
+        self.proxy_password_row.set_title("Proxy Password (optional)")
+        self.proxy_password_row.set_text(settings.proxy_password)
+        self.proxy_password_row.connect("changed", self._on_any_changed)
+        proxy_group.add(self.proxy_password_row)
+
+    def _rebuild_source_rows(self) -> None:
+        for child in list(self.sources_group.get_children()):
+            self.sources_group.remove(child)
+        for url in self.config.settings.catalog_sources:
+            row = Adw.ActionRow(title=url)
+            remove_btn = Gtk.Button.new_from_icon_name("user-trash-symbolic")
+            remove_btn.set_valign(Gtk.Align.CENTER)
+            remove_btn.add_css_class("flat")
+            remove_btn.set_tooltip_text("Remove this catalog source")
+            remove_btn.connect("clicked", self._on_remove_source, url)
+            row.add_suffix(remove_btn)
+            self.sources_group.add(row)
+
+    def _on_add_source(self, entry_row: Adw.EntryRow) -> None:
+        url = entry_row.get_text().strip()
+        if not url:
+            return
+        if url not in self.config.settings.catalog_sources:
+            self.config.settings.catalog_sources.append(url)
+            self._rebuild_source_rows()
+            self._persist()
+        entry_row.set_text("")
+
+    def _on_remove_source(self, _button: Gtk.Button, url: str) -> None:
+        sources = self.config.settings.catalog_sources
+        if url in sources:
+            sources.remove(url)
+            self._rebuild_source_rows()
+            self._persist()
+
+    def _on_browse_downloads_dir(self, _button: Gtk.Button) -> None:
+        dialog = Gtk.FileDialog.new()
+        dialog.set_title("Choose Downloads Folder")
+        dialog.set_initial_folder(GLib.File.new_for_path(self.downloads_dir_row.get_text()))
+        dialog.open(self, None, self._on_downloads_dir_chosen)
+
+    def _on_downloads_dir_chosen(self, dialog: Gtk.FileDialog, result) -> None:
+        try:
+            folder = dialog.open_finish(result)
+        except GLib.Error:
+            return  # dialog cancelled
+        if folder is not None:
+            self.downloads_dir_row.set_text(folder.get_path())
+            self._on_any_changed()
+
+    def _persist(self) -> None:
+        self.config.save_settings(self.config.settings)
+        if self.on_saved:
+            self.on_saved()
+
     def _describe_detected_bottles(self) -> str:
         mgr = BottlesManager(preferred_backend=self.config.settings.bottles_backend)
         backend = mgr.get_backend()
@@ -252,6 +376,17 @@ class SettingsDialog(Adw.PreferencesDialog):
         s.launch_policy = LAUNCH_POLICY_OPTIONS[self.policy_row.get_selected()][0]
         s.apply_controller_layout = self.controller_row.get_active()
         s.auto_restart_steam = self.auto_restart_steam_row.get_active()
+
+        s.downloads_dir = self.downloads_dir_row.get_text().strip() or s.downloads_dir
+        s.proxy_enabled = self.proxy_enabled_row.get_active()
+        s.proxy_host = self.proxy_host_row.get_text().strip()
+        port_raw = self.proxy_port_row.get_text().strip()
+        try:
+            s.proxy_port = int(port_raw)
+        except ValueError:
+            pass
+        s.proxy_username = self.proxy_username_row.get_text().strip()
+        s.proxy_password = self.proxy_password_row.get_text()
 
         self.config.save_settings(s)
         if self.on_saved:

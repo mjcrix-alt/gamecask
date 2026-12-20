@@ -30,6 +30,28 @@ def _xdg_state_dir() -> Path:
     return Path(base) / APP_SLUG
 
 
+def _normalize_settings(settings: AppSettings) -> AppSettings:
+    """Clamp values loaded from settings.json so bad types cannot crash the UI."""
+    sources = settings.catalog_sources
+    if not isinstance(sources, list):
+        settings.catalog_sources = []
+    else:
+        settings.catalog_sources = [s for s in sources if isinstance(s, str) and s.strip()]
+    if not isinstance(settings.downloads_dir, str) or not settings.downloads_dir:
+        settings.downloads_dir = os.path.expanduser("~/Downloads/GameCask")
+    if not isinstance(settings.proxy_enabled, bool):
+        settings.proxy_enabled = bool(settings.proxy_enabled)
+    for attr in ("proxy_host", "proxy_username", "proxy_password"):
+        value = getattr(settings, attr)
+        setattr(settings, attr, value if isinstance(value, str) else "")
+    try:
+        port = int(settings.proxy_port)
+    except (TypeError, ValueError):
+        port = 1080
+    settings.proxy_port = port if 1 <= port <= 65535 else 1080
+    return settings
+
+
 class ConfigManager:
     """Thread-safe manager for AppSettings and the InstalledGame library."""
 
@@ -81,7 +103,8 @@ class ConfigManager:
         try:
             data = json.loads(self.settings_path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                return AppSettings.from_dict(data)
+                settings = AppSettings.from_dict(data)
+                return _normalize_settings(settings)
         except (ValueError, TypeError):
             pass
         self._set_aside_unreadable(self.settings_path)

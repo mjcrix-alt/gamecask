@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
 
 
@@ -12,12 +13,16 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GObject, Gtk
 
 from core.bottles import BottlesError
+from core.catalog import DEFAULT_DB_PATH
 from core.config import ConfigManager
+from core.downloader import DownloadManager, DownloaderError, ProxyConfig
 from core.installer import InstallProgress, format_byte_size
 from core.models import InstalledGame
 from core.pipeline import GamePipeline
 from core.steam import SteamManager
 from ui.background import run_async
+from ui.downloads_tab import DownloadsTab
+from ui.discover_tab import DiscoverTab
 from ui.messages import plain_toast, show_error
 from ui.storage_dialog import StorageDialog
 from ui.import_dialog import ImportDialog
@@ -39,6 +44,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._search_query = ""
         self._active_install_dialog: InstallRepackDialog | None = None
         self._working = False
+        self._downloads_manager: DownloadManager | None = None
         self.connect("close-request", self._on_close_request)
 
         self._build_ui()
@@ -54,15 +60,15 @@ class MainWindow(Adw.ApplicationWindow):
 
         # Header Bar
         header = Adw.HeaderBar()
-        install_btn = Gtk.Button()
-        install_btn.add_css_class("suggested-action")
+        self.install_btn = Gtk.Button()
+        self.install_btn.add_css_class("suggested-action")
         install_content = Adw.ButtonContent()
         install_content.set_icon_name("list-add-symbolic")
         install_content.set_label("Install Repack")
-        install_btn.set_child(install_content)
-        install_btn.set_tooltip_text("Install a repack into an isolated Gaming Bottle")
-        install_btn.connect("clicked", self._on_install_clicked)
-        header.pack_start(install_btn)
+        self.install_btn.set_child(install_content)
+        self.install_btn.set_tooltip_text("Install a repack into an isolated Gaming Bottle")
+        self.install_btn.connect("clicked", self._on_install_clicked)
+        header.pack_start(self.install_btn)
 
         # Right-side header controls: Search, Refresh Disk Usage, Preferences
         settings_btn = Gtk.Button.new_from_icon_name("emblem-system-symbolic")
@@ -70,20 +76,20 @@ class MainWindow(Adw.ApplicationWindow):
         settings_btn.connect("clicked", self._on_settings_clicked)
         header.pack_end(settings_btn)
 
-        refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
-        refresh_btn.set_tooltip_text("Recalculate Bottle disk usage")
-        refresh_btn.connect("clicked", self._on_refresh_sizes_clicked)
-        header.pack_end(refresh_btn)
+        self.refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
+        self.refresh_btn.set_tooltip_text("Recalculate Bottle disk usage")
+        self.refresh_btn.connect("clicked", self._on_refresh_sizes_clicked)
+        header.pack_end(self.refresh_btn)
 
         storage_btn = Gtk.Button.new_from_icon_name("drive-harddisk-symbolic")
         storage_btn.set_tooltip_text("Storage: game sizes, drives, and moving games")
         storage_btn.connect("clicked", self._on_storage_clicked)
         header.pack_end(storage_btn)
 
-        import_btn = Gtk.Button.new_from_icon_name("folder-download-symbolic")
-        import_btn.set_tooltip_text("Import games already installed in Bottles")
-        import_btn.connect("clicked", self._on_import_clicked)
-        header.pack_start(import_btn)
+        self.import_btn = Gtk.Button.new_from_icon_name("folder-download-symbolic")
+        self.import_btn.set_tooltip_text("Import games already installed in Bottles")
+        self.import_btn.connect("clicked", self._on_import_clicked)
+        header.pack_start(self.import_btn)
 
         self.search_toggle = Gtk.ToggleButton()
         self.search_toggle.set_icon_name("system-search-symbolic")
@@ -125,13 +131,15 @@ class MainWindow(Adw.ApplicationWindow):
 
         toolbar_view.add_top_bar(top_box)
 
-        # Main Stack: Empty StatusPage vs Library Grid
-        self.content_stack = Gtk.Stack()
-        self.content_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        # Navigation stack: Library, Discover, Downloads
+        self.view_stack = Adw.ViewStack()
+        self.view_stack.set_transition_type(Adw.ViewStackTransitionType.SLIDE_LEFT_RIGHT)
 
-        # Empty State
+        # Library content: Empty State vs Populated Grid
+        self.library_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
         empty_page = Adw.StatusPage()
-        empty_page.set_icon_name("applications-games-symbolic")
+        empty_page.set_icon_name("io.github.mjcrix.GameCask")
         empty_page.set_title("No Repack Games Installed Yet")
         empty_page.set_description(
             "Install repacks into dedicated Gaming Bottles with automatic VC++/DirectX dependencies, "
@@ -149,10 +157,9 @@ class MainWindow(Adw.ApplicationWindow):
         empty_buttons.append(empty_cta)
         empty_buttons.append(import_cta)
         empty_page.set_child(empty_buttons)
-        self.content_stack.add_named(empty_page, "empty")
+        self.library_box.append(empty_page)
 
         # Populated Library Grid + Footer Summary
-        lib_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_vexpand(True)
         scrolled.set_hexpand(True)
@@ -170,7 +177,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.flowbox.set_margin_start(18)
         self.flowbox.set_margin_end(18)
         scrolled.set_child(self.flowbox)
-        lib_box.append(scrolled)
+        self.library_box.append(scrolled)
 
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         footer.set_margin_top(8)
@@ -182,13 +189,77 @@ class MainWindow(Adw.ApplicationWindow):
         self.summary_label.add_css_class("dim-label")
         self.summary_label.set_halign(Gtk.Align.START)
         footer.append(self.summary_label)
-        lib_box.append(footer)
+        self.library_box.append(footer)
 
-        self.content_stack.add_named(lib_box, "library")
+        self.view_stack.add_titled_with_icon(
+            self.library_box, "library", "Library", "view-grid-symbolic"
+        )
 
-        toolbar_view.set_content(self.content_stack)
+        self.discover_tab = DiscoverTab(config, self._get_downloads_manager, db_path=DEFAULT_DB_PATH)
+        self.view_stack.add_titled_with_icon(
+            self.discover_tab, "discover", "Discover", "system-software-install-symbolic"
+        )
+
+        self.downloads_tab = DownloadsTab(self._get_downloads_manager)
+        self.view_stack.add_titled_with_icon(
+            self.downloads_tab, "downloads", "Downloads", "folder-download-symbolic"
+        )
+
+        self.view_switcher_bar = Adw.ViewSwitcherBar()
+        self.view_switcher_bar.set_stack(self.view_stack)
+        self.view_switcher_bar.set_reveal(True)
+        toolbar_view.add_bottom_bar(self.view_switcher_bar)
+
+        self.view_stack.connect("notify::visible-child-name", self._on_visible_child_changed)
+        self.view_stack.set_visible_child_name("library")
+
+        toolbar_view.set_content(self.view_stack)
         self.toast_overlay.set_child(toolbar_view)
         self.set_content(self.toast_overlay)
+
+    # ------------------------------------------------------------------
+    # Downloads manager (created lazily so libtorrent is only needed on demand)
+    # ------------------------------------------------------------------
+
+    def _get_downloads_manager(self) -> DownloadManager | None:
+        if self._downloads_manager is None:
+            s = self.config.settings
+            proxy = ProxyConfig(
+                enabled=s.proxy_enabled,
+                host=s.proxy_host,
+                port=s.proxy_port,
+                username=s.proxy_username,
+                password=s.proxy_password,
+            )
+            self._downloads_manager = DownloadManager(
+                on_progress=self.downloads_tab.schedule_refresh,
+                on_complete=self._on_download_complete,
+                proxy=proxy,
+            )
+            try:
+                self._downloads_manager.start()
+            except DownloaderError as exc:
+                self._downloads_manager = None
+                show_error(self, "Downloads Unavailable", str(exc))
+                return None
+        return self._downloads_manager
+
+    def _on_download_complete(self, item) -> None:
+        self.downloads_tab.schedule_refresh()
+        self.toast_overlay.add_toast(plain_toast(f"Finished downloading: {item.name or item.id[:8]}"))
+
+    def _on_visible_child_changed(self, *_args: object) -> None:
+        name = self.view_stack.get_visible_child_name()
+        on_library = name in ("library", "empty")
+        self.install_btn.set_visible(on_library)
+        self.import_btn.set_visible(on_library)
+        self.refresh_btn.set_visible(on_library)
+        self.search_toggle.set_visible(on_library)
+        self.search_bar.set_visible(on_library and self.search_toggle.get_active())
+        if name == "discover":
+            self.discover_tab.refresh()
+        elif name == "downloads":
+            self.downloads_tab.schedule_refresh()
 
     # ------------------------------------------------------------------
     # Library Rendering
@@ -204,7 +275,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         all_games = list(self.config.games)
         if not all_games:
-            self.content_stack.set_visible_child_name("empty")
+            self._show_library_child("empty")
             return
 
         q = self._search_query.strip().lower()
@@ -231,7 +302,22 @@ class MainWindow(Adw.ApplicationWindow):
             f"{len(all_games)} installed {'game' if len(all_games) == 1 else 'games'} • "
             f"Total size: {format_byte_size(total_bytes)}"
         )
-        self.content_stack.set_visible_child_name("library")
+        self._show_library_child("library")
+
+    def _show_library_child(self, name: str) -> None:
+        """Toggle the empty-status page vs the populated grid inside the Library page."""
+        children = []
+        child = self.library_box.get_first_child()
+        while child is not None:
+            children.append(child)
+            child = child.get_next_sibling()
+        empty_page, scrolled, footer = (children + [None, None, None])[:3]
+        if empty_page is not None:
+            empty_page.set_visible(name == "empty")
+        if scrolled is not None:
+            scrolled.set_visible(name == "library" and self.flowbox.get_child_count() > 0)
+        if footer is not None:
+            footer.set_visible(name == "library" and self.flowbox.get_child_count() > 0)
 
     # ------------------------------------------------------------------
     # Actions
@@ -243,7 +329,14 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_close_request(self, *_args: object) -> bool:
         if self._working:
             self.toast_overlay.add_toast(plain_toast("Wait for the current task to finish, or cancel it, before closing."))
-        return self._working
+            return True
+        if self._downloads_manager is not None:
+            try:
+                self._downloads_manager.stop()
+            except DownloaderError:
+                pass
+            self._downloads_manager = None
+        return False
 
     def _is_busy(self) -> bool:
         """Moves, imports and installs all change Bottles and Steam, so run one at a time."""
@@ -276,8 +369,29 @@ class MainWindow(Adw.ApplicationWindow):
         self.refresh_library_view()
 
     def _on_settings_clicked(self, *_args: object) -> None:
-        dlg = SettingsDialog(self.config)
+        dlg = SettingsDialog(self.config, on_saved=self._on_settings_saved)
+        dlg.connect("closed", self._on_settings_closed)
         dlg.present(self)
+
+    def _on_settings_saved(self) -> None:
+        """Settings changed while the dialog is open: keep running downloads' proxy in sync."""
+        manager = self._downloads_manager
+        if manager is None:
+            return
+        s = self.config.settings
+        manager.apply_proxy(
+            ProxyConfig(
+                enabled=s.proxy_enabled,
+                host=s.proxy_host,
+                port=s.proxy_port,
+                username=s.proxy_username,
+                password=s.proxy_password,
+            )
+        )
+
+    def _on_settings_closed(self, *_args: object) -> None:
+        self.downloads_tab.schedule_refresh()
+        self.discover_tab.refresh()
 
     def _on_show_active_install(self, *_args: object) -> None:
         if self._active_install_dialog is not None:

@@ -348,6 +348,72 @@ class CoreLogicTests(unittest.TestCase):
         self.assertIn('"button_back_right"', vdf_str)
         self.assertIn('"xinput_button Y, , "', vdf_str)
 
+    def test_catalog_downloads_proxy_settings_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = ConfigManager(
+                config_dir=Path(tmp) / "cfg",
+                data_dir=Path(tmp) / "data",
+                state_dir=Path(tmp) / "state",
+            )
+            s = cfg.settings
+            self.assertEqual(s.catalog_sources, [])
+            self.assertTrue(s.downloads_dir)
+            self.assertFalse(s.proxy_enabled)
+            self.assertEqual(s.proxy_port, 1080)
+
+            s.catalog_sources = ["https://example.com/catalog.json"]
+            s.downloads_dir = str(Path(tmp) / "dl")
+            s.proxy_enabled = True
+            s.proxy_host = "127.0.0.1"
+            s.proxy_port = 9050
+            s.proxy_username = "user"
+            s.proxy_password = "secret"
+            cfg.save_settings()
+
+            cfg2 = ConfigManager(
+                config_dir=Path(tmp) / "cfg",
+                data_dir=Path(tmp) / "data",
+                state_dir=Path(tmp) / "state",
+            )
+            s2 = cfg2.settings
+            self.assertEqual(s2.catalog_sources, ["https://example.com/catalog.json"])
+            self.assertEqual(s2.downloads_dir, str(Path(tmp) / "dl"))
+            self.assertTrue(s2.proxy_enabled)
+            self.assertEqual(s2.proxy_host, "127.0.0.1")
+            self.assertEqual(s2.proxy_port, 9050)
+            self.assertEqual(s2.proxy_username, "user")
+            self.assertEqual(s2.proxy_password, "secret")
+
+    def test_bad_settings_values_are_normalized(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp) / "cfg"
+            cfg_dir.mkdir()
+            (cfg_dir / "settings.json").write_text(
+                json.dumps(
+                    {
+                        "catalog_sources": "not-a-list",
+                        "proxy_port": "bad",
+                        "proxy_host": 42,
+                        "downloads_dir": "",
+                        "proxy_enabled": "yes",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = ConfigManager(
+                config_dir=cfg_dir,
+                data_dir=Path(tmp) / "data",
+                state_dir=Path(tmp) / "state",
+            )
+            s = cfg.settings
+            self.assertEqual(s.catalog_sources, [])
+            self.assertEqual(s.proxy_port, 1080)
+            self.assertEqual(s.proxy_host, "")
+            self.assertTrue(s.downloads_dir)
+            self.assertTrue(s.proxy_enabled)
+
 
 if __name__ == "__main__":
     unittest.main()
