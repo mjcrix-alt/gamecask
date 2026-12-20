@@ -9,7 +9,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core.downloader import DownloadItem, DownloadManager, DownloaderError
+from core.downloader import (
+    DownloadItem,
+    DownloadManager,
+    DownloaderError,
+    ProxyConfig,
+    build_proxy_settings,
+)
 
 
 class FakeStatus:
@@ -60,6 +66,12 @@ class FakeSession:
         self.add_errors: list[Exception] = []
         self.removed: list[tuple[FakeHandle, int | None]] = []
         self.remove_errors: list[Exception] = []
+        self.applied_settings: list[dict] = []
+
+    def apply_settings(self, settings):
+        self.applied_settings.append(settings)
+        if isinstance(self.settings, dict):
+            self.settings.update(settings)
 
     def add_torrent(self, params):
         if self.add_errors:
@@ -403,6 +415,149 @@ class TestThreadLifecycle(unittest.TestCase):
             manager.stop()
             with self.assertRaises(DownloaderError):
                 manager.add_magnet("magnet:?xt=urn:btih:abc", Path(tmp))
+
+
+class TestBuildProxySettings(unittest.TestCase):
+    def test_none_or_disabled_proxy_adds_no_keys(self):
+        self.assertEqual(build_proxy_settings(None), {})
+        self.assertEqual(build_proxy_settings(ProxyConfig()), {})
+        self.assertEqual(
+            build_proxy_settings(ProxyConfig(enabled=False, host="10.0.0.1")), {}
+        )
+
+    def test_disabled_config_leaves_session_settings_untouched(self):
+        lt = FakeLtModule()
+        manager = make_manager(lt_module=lt, proxy=ProxyConfig())
+        manager.start()
+        try:
+            settings = manager._session.settings
+            self.assertNotIn("proxy_hostname", settings)
+            self.assertNotIn("proxy_type", settings)
+        finally:
+            manager.stop()
+
+    def test_enabled_proxy_without_auth_sets_socks5_and_leak_flags(self):
+        settings = build_proxy_settings(ProxyConfig(enabled=True, host=" 127.0.0.1 ", port=9050))
+        self.assertEqual(settings["proxy_type"], 2)  # socks5 fallback int
+        self.assertEqual(settings["proxy_hostname"], "127.0.0.1")
+        self.assertEqual(settings["proxy_port"], 9050)
+        self.assertNotIn("proxy_username", settings)
+        self.assertNotIn("proxy_password", settings)
+        self.assertTrue(settings["proxy_peer_connections"])
+        self.assertTrue(settings["proxy_tracker_connections"])
+        self.assertTrue(settings["proxy_hostnames"])
+        self.assertTrue(settings["anonymous_mode"])
+        self.assertFalse(settings["enable_upnp"])
+        self.assertFalse(settings["enable_natpmp"])
+        self.assertFalse(settings["enable_lsd"])
+
+    def test_enabled_proxy_with_auth_sets_socks5_pw_and_credentials(self):
+        settings = build_proxy_settings(
+            ProxyConfig(enabled=True, host="10.0.0.2", port=1080, username="u", password="p")
+        )
+        self.assertEqual(settings["proxy_type"], 3)  # socks5_pw fallback int
+        self.assertEqual(settings["proxy_hostname"], "10.0.0.2")
+        self.assertEqual(settings["proxy_port"], 1080)
+        self.assertEqual(settings["proxy_username"], "u")
+        self.assertEqual(settings["proxy_password"], "p")
+
+    def test_uses_lt_module_proxy_type_enum(self):
+        proxy_type_t = type("proxy_type_t", (), {"socks5": 101, "socks5_pw": 102})
+        lt = type("m", (), {"proxy_type_t": proxy_type_t})
+        settings = build_proxy_settings(ProxyConfig(enabled=True, host="h"), lt_module=lt)
+        self.assertEqual(settings["proxy_type"], 101)
+        settings = build_proxy_settings(
+            ProxyConfig(enabled=True, host="h", password="x"), lt_module=lt
+        )
+        self.assertEqual(settings["proxy_type"], 102)
+
+    def test_invalid_host_raises(self):
+        with self.assertRaises(DownloaderError):
+            build_proxy_settings(ProxyConfig(enabled=True, host=""))
+        with self.assertRaises(DownloaderError):
+            build_proxy_settings(ProxyConfig(enabled=True, host="   "))
+
+    def test_invalid_port_raises(self):
+        with self.assertRaises(DownloaderError):
+            build_proxy_settings(ProxyConfig(enabled=True, host="h", port=0))
+        with self.assertRaises(DownloaderError):
+            build_proxy_settings(ProxyConfig(enabled=True, host="h", port=70000))
+        with self.assertRaises(DownloaderError):
+            build_proxy_settings(ProxyConfig(enabled=True, host="h", port="not-a-port"))
+
+    def test_start_with_invalid_proxy_raises(self):
+        manager = make_manager(proxy=ProxyConfig(enabled=True, host=""))
+        with self.assertRaises(DownloaderError):
+            manager.start()
+
+    def test_start_merges_proxy_settings_into_session(self):
+        lt = FakeLtModule()
+        manager = make_manager(
+            lt_module=lt,
+            session_settings={"alert_mask": 4095},
+            proxy=ProxyConfig(enabled=True, host="127.0.0.1", port=9050),
+        )
+        manager.start()
+        try:
+            settings = manager._session.settings
+            self.assertEqual(settings["alert_mask"], 4095)
+            self.assertEqual(settings["proxy_hostname"], "127.0.0.1")
+            self.assertEqual(settings["proxy_port"], 9050)
+        finally:
+            manager.stop()
+
+
+class TestApplyProxy(unittest.TestCase):
+    def test_apply_proxy_updates_running_session(self):
+        manager = make_manager()
+        manager.start()
+        try:
+            manager.apply_proxy(ProxyConfig(enabled=True, host="127.0.0.1", port=9050))
+            session = manager._session
+            self.assertEqual(len(session.applied_settings), 1)
+            applied = session.applied_settings[0]
+            self.assertEqual(applied["proxy_type"], 2)
+            self.assertEqual(applied["proxy_hostname"], "127.0.0.1")
+            self.assertEqual(applied["proxy_port"], 9050)
+            self.assertTrue(applied["proxy_peer_connections"])
+            self.assertEqual(session.settings["proxy_hostname"], "127.0.0.1")
+        finally:
+            manager.stop()
+
+    def test_apply_proxy_disable_resets_to_none(self):
+        manager = make_manager(proxy=ProxyConfig(enabled=True, host="127.0.0.1"))
+        manager.start()
+        try:
+            manager._session.applied_settings.clear()
+            manager.apply_proxy(None)
+            self.assertEqual(len(manager._session.applied_settings), 1)
+            applied = manager._session.applied_settings[0]
+            self.assertEqual(applied["proxy_type"], 0)
+            self.assertFalse(applied["anonymous_mode"])
+
+            manager.apply_proxy(ProxyConfig())
+            applied = manager._session.applied_settings[1]
+            self.assertEqual(applied["proxy_type"], 0)
+            self.assertFalse(applied["anonymous_mode"])
+        finally:
+            manager.stop()
+
+    def test_apply_proxy_invalid_raises_and_keeps_old_config(self):
+        manager = make_manager(proxy=ProxyConfig(enabled=True, host="127.0.0.1"))
+        manager.start()
+        try:
+            with self.assertRaises(DownloaderError):
+                manager.apply_proxy(ProxyConfig(enabled=True, host=""))
+            self.assertEqual(manager._proxy.host, "127.0.0.1")
+            self.assertEqual(manager._session.applied_settings, [])
+        finally:
+            manager.stop()
+
+    def test_apply_proxy_without_session_stores_only(self):
+        manager = make_manager()
+        manager.apply_proxy(ProxyConfig(enabled=True, host="127.0.0.1", port=9050))
+        self.assertEqual(manager._proxy.host, "127.0.0.1")
+        self.assertIsNone(manager._session)
 
 
 if __name__ == "__main__":
