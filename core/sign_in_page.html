@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ if .OK }}Signed in · GameCask{{ else }}Sign-in failed · GameCask{{ end }}</title>
+<style>
+  :root { color-scheme: dark; font-family: "Inter", "Cantarell", system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    color: #f3effa; background: #0d0b14; overflow: hidden;
+  }
+  .glow { position: fixed; inset: 0; z-index: -1; }
+  .glow span {
+    position: absolute; width: 50vmax; height: 50vmax; border-radius: 50%; filter: blur(90px); opacity: .3;
+    animation: drift 20s ease-in-out infinite alternate;
+  }
+  .glow span:nth-child(1) { background: #ff9a5a; top: -20vmax; left: -15vmax; }
+  .glow span:nth-child(2) { background: #f4506c; bottom: -25vmax; right: -15vmax; animation-delay: -7s; }
+  .glow span:nth-child(3) { background: #b534b8; top: 30vmax; left: 30vmax; animation-delay: -14s; }
+  @keyframes drift { to { transform: translate(6vmax, 5vmax) scale(1.15); } }
+  .card {
+    width: min(460px, 100%); text-align: center; padding: 48px 40px 42px; border-radius: 28px;
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); backdrop-filter: blur(20px);
+    animation: rise .8s cubic-bezier(.2,.7,.2,1) both;
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(24px) scale(.97); } }
+  .icon { position: relative; width: 104px; height: 104px; margin: 0 auto 26px; }
+  .icon svg.app { width: 104px; height: 104px; filter: drop-shadow(0 16px 34px rgba(244,80,108,.45)); }
+  .badge {
+    position: absolute; right: -6px; bottom: -6px; width: 40px; height: 40px; border-radius: 50%;
+    display: grid; place-items: center; border: 3px solid #1a1622;
+    animation: pop .5s .55s cubic-bezier(.3,1.6,.5,1) both;
+  }
+  .ok .badge { background: #2ec27e; }
+  .fail .badge { background: #e01b24; }
+  .badge svg { width: 20px; height: 20px; }
+  .badge path { stroke-dasharray: 30; stroke-dashoffset: 30; animation: draw .4s .85s ease-out forwards; }
+  @keyframes pop { from { transform: scale(0); } }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  h1 { margin: 0 0 10px; font-size: 1.9rem; letter-spacing: -.02em; }
+  p { margin: 0; color: #a69fb8; line-height: 1.6; }
+  .ok h1 span {
+    background: linear-gradient(135deg, #ff9a5a, #f4506c 50%, #b534b8); -webkit-background-clip: text;
+    background-clip: text; color: transparent;
+  }
+  .error {
+    margin-top: 22px; padding: 14px 16px; border-radius: 14px; text-align: left; font-size: .9rem;
+    background: rgba(224,27,36,.1); border: 1px solid rgba(224,27,36,.3); color: #f2c4c6; overflow-wrap: anywhere;
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; } .badge path { stroke-dashoffset: 0; } }
+</style>
+</head>
+<body>
+<div class="glow"><span></span><span></span><span></span></div>
+<main class="card {{ if .OK }}ok{{ else }}fail{{ end }}">
+  <div class="icon">
+    <svg class="app" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff9a5a"/>
+      <stop offset="0.5" stop-color="#f4506c"/>
+      <stop offset="1" stop-color="#b534b8"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+    <filter id="glow" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="2.4"/>
+    </filter>
+  </defs>
+
+  <rect x="10" y="13" width="108" height="108" rx="28" fill="#000" opacity="0.28" filter="url(#shadow)"/>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg)"/>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#sheen)"/>
+
+  <!-- cask: lid, then three bands from top to bottom -->
+  <ellipse cx="64" cy="34" rx="25" ry="8" fill="#fff"/>
+  <path d="M38 39 Q64 53 90 39 Q92.5 43.5 94 49 Q64 62 34 49 Q35.5 43.5 38 39 Z" fill="#fff" opacity="0.78"/>
+  <path d="M33 53.5 Q64 67 95 53.5 Q97.5 66 95 78.5 Q64 92 33 78.5 Q30.5 66 33 53.5 Z" fill="#fff"/>
+  <path d="M34 83 Q64 96 94 83 Q92 90 89 95.5 Q64 107 39 95.5 Q36 90 34 83 Z" fill="#fff" opacity="0.6"/>
+
+  <!-- play button -->
+  <path d="M58 64.5 V82.5 L74 73.5 Z" fill="#ff5d73" opacity="0.6" filter="url(#glow)"/>
+  <path d="M58 65.5 V81.5 L72.5 73.5 Z" fill="#ee3f68" stroke="#ee3f68" stroke-width="3" stroke-linejoin="round"/>
+    </svg>
+    <div class="badge">
+      {{ if .OK }}<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+      {{ else }}<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>{{ end }}
+    </div>
+  </div>
+  {{ if .OK }}
+  <h1>You're <span>signed in</span></h1>
+  <p>GameCask can now sync your saves through Google Drive.<br>You can close this tab and go back to GameCask.</p>
+  {{ else }}
+  <h1>Sign-in didn't finish</h1>
+  <p>Close this tab and try again in GameCask.</p>
+  <div class="error">{{ .Name }}{{ if .Description }}: {{ .Description }}{{ end }}</div>
+  {{ end }}
+</main>
+</body>
+</html>

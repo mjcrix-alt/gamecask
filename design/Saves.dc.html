@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GameCask saves</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#f3effa}a:hover{color:#ffffff}
+.nav-link:hover{background:rgba(255,255,255,.06)}
+.card:hover{transform:translateY(-6px)}
+.card:hover .cover{box-shadow:0 18px 40px -12px rgba(244,80,108,.65);border-color:rgba(244,80,108,.6)}
+@keyframes drift{to{transform:translate(60px,40px) scale(1.12)}}
+@keyframes rise{from{opacity:0;transform:translateY(22px)}}
+@keyframes pop{from{opacity:0;transform:scale(.88)}}
+@keyframes grow{from{transform:scaleX(0)}}
+@keyframes kb{to{transform:scale(1.08) translate(-1.5%,-1%)}}
+.rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) both}
+.pop{animation:pop .6s cubic-bezier(.3,1.5,.5,1) both}
+.grow{transform-origin:left center;animation:grow 1.3s cubic-bezier(.2,.7,.2,1) both}
+.kb{animation:kb 22s ease-in-out infinite alternate}
+@media (prefers-reduced-motion: reduce){.rise,.pop,.grow,.kb,.glow,.sheen,.pulse{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; position: relative; overflow: hidden; background: #0d0b14; color: #f3effa; font-family: Inter, system-ui, sans-serif; display: flex">
+  <div class="glow" aria-hidden="true" style="position: absolute; width: 620px; height: 620px; border-radius: 50%; background: #ff9a5a; opacity: .18; filter: blur(110px); top: -260px; left: 120px; animation: drift 24s ease-in-out infinite alternate"></div>
+  <div class="glow" aria-hidden="true" style="position: absolute; width: 620px; height: 620px; border-radius: 50%; background: #b534b8; opacity: .2; filter: blur(110px); bottom: -300px; right: -120px; animation: drift 28s ease-in-out infinite alternate-reverse"></div>
+
+  <nav aria-label="Main" style="position: relative; width: 232px; flex: none; box-sizing: border-box; padding: 24px 16px; display: flex; flex-direction: column; gap: 6px; background: rgba(255,255,255,.03); border-right: 1px solid rgba(255,255,255,.08)">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 0 8px 22px">
+      <img src="/_blob/400ba04dbf5b14f5da129caf8da27426" alt="" style="width: 34px; height: 34px">
+      <span style="font-weight: 750; font-size: 18px">GameCask</span>
+    </div>
+    <a class="nav-link" href="Main.dc.html" style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; text-decoration: none; font-weight: 500; font-size: 14px; color: #c9c2d8">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Library</a>
+    <a href="#" aria-current="page" style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; text-decoration: none; font-weight: 600; font-size: 14px; background: linear-gradient(135deg,#ff9a5a,#f4506c 55%,#b534b8); box-shadow: 0 8px 24px -10px rgba(244,80,108,.8)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 12.5 3.5 3.5 0 0 0 6 19Z"/></svg>Saves</a>
+    <a class="nav-link" href="Storage.dc.html" style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; text-decoration: none; font-weight: 500; font-size: 14px; color: #c9c2d8">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>Storage</a>
+    <a href="Installing.dc.html" style="margin-top: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px; border-radius: 999px; text-decoration: none; font-weight: 650; font-size: 14px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Install a Game</a>
+    <div style="flex: 1"></div>
+    <div style="padding: 14px; border-radius: 14px; background: rgba(46,194,126,.08); border: 1px solid rgba(46,194,126,.25); font-size: 12.5px; line-height: 1.5">
+      <div style="display: flex; align-items: center; gap: 8px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #2ec27e"></span>Saves in sync</div>
+      <div style="color: #a69fb8">Desktop · checked 4 min ago</div>
+    </div>
+    <a class="nav-link" href="Preferences.dc.html" style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; text-decoration: none; font-weight: 500; font-size: 14px; color: #c9c2d8">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>Preferences</a>
+  </nav>
+  <main style="position: relative; flex: 1; min-width: 0; box-sizing: border-box; padding: 30px 36px 0; display: flex; flex-direction: column; gap: 22px">
+    <div class="rise" style="display: flex; align-items: flex-end; gap: 16px">
+      <div style="flex: 1">
+        <h1 style="margin: 0; font-size: 32px; font-weight: 800; letter-spacing: -.03em">Saves</h1>
+        <p style="margin: 6px 0 0; color: #a69fb8; font-size: 14px">Kept in the GameCask folder of your Google Drive, and brought to every PC you sign in on.</p>
+      </div>
+      <button style="height: 42px; padding: 0 20px; border-radius: 999px; border: 0; font: inherit; font-size: 13.5px; font-weight: 700; color: #fff; cursor: pointer; background: linear-gradient(135deg,#ff9a5a,#f4506c 55%,#b534b8); box-shadow: 0 10px 26px -10px rgba(244,80,108,.9)">Sync all now</button>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+      <sc-for list="{{pcs}}" as="pc" hint-placeholder-count="3">
+        <div class="rise" style="animation-delay: {{pc.delay}}; display: flex; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 18px; background: rgba(255,255,255,.045); border: 1px solid {{pc.border}}">
+          <span style="width: 42px; height: 42px; border-radius: 12px; flex: none; display: grid; place-items: center; font-weight: 800; font-size: 16px; background: {{pc.tint}}; color: {{pc.ink}}">{{pc.letter}}</span>
+          <div style="min-width: 0">
+            <div style="font-size: 14px; font-weight: 650">{{pc.name}}</div>
+            <div style="font-size: 12px; color: #a69fb8; margin-top: 2px">{{pc.note}}</div>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+
+    <section aria-labelledby="games-h" style="flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px">
+      <h2 id="games-h" style="margin: 0 0 4px; font-size: 16px; font-weight: 700">Games</h2>
+      <sc-for list="{{games}}" as="g" hint-placeholder-count="5">
+        <div class="rise" style="animation-delay: {{g.delay}}; display: flex; align-items: center; gap: 16px; padding: 10px 16px 10px 10px; border-radius: 18px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08)">
+          <img src="{{g.cover}}" alt="" style="width: 40px; height: 60px; object-fit: cover; border-radius: 9px; flex: none">
+          <div style="width: 210px; flex: none; min-width: 0">
+            <div style="font-size: 14px; font-weight: 650">{{g.title}}</div>
+            <div style="font-size: 12px; color: #a69fb8; margin-top: 2px">{{g.detail}}</div>
+          </div>
+          <span style="padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: {{g.pillBg}}; color: {{g.pillInk}}">{{g.status}}</span>
+          <div style="flex: 1"></div>
+          <div aria-label="{{g.historyLabel}}" style="display: flex; gap: 5px">
+            <sc-for list="{{g.history}}" as="h" hint-placeholder-count="5">
+              <span class="pop" title="{{h.label}}" style="animation-delay: {{h.delay}}; width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; font-size: 10.5px; font-weight: 750; background: {{h.bg}}; color: {{h.ink}}">{{h.letter}}</span>
+            </sc-for>
+          </div>
+          <div style="width: 104px; display: flex; justify-content: flex-end">
+            <sc-if value="{{g.hasAction}}" hint-placeholder-val="{{ true }}">
+              <button style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #f3effa; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer">{{g.action}}</button>
+            </sc-if>
+          </div>
+        </div>
+      </sc-for>
+    </section>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const B = '/_blob/';
+    const D = { letter: 'D', label: 'From Desktop', bg: 'rgba(255,154,90,.18)', ink: '#ffc7a3' };
+    const L = { letter: 'L', label: 'From Laptop', bg: 'rgba(98,160,234,.18)', ink: '#b3d3fb' };
+    const ok = { status: 'Up to date', pillBg: 'rgba(46,194,126,.15)', pillInk: '#a8f0cb', hasAction: false, action: '' };
+    return {
+      pcs: [
+        { name: 'Desktop · this PC', note: 'Signed in · syncing in the background', letter: 'D', tint: 'rgba(255,154,90,.18)', ink: '#ffc7a3', border: 'rgba(255,154,90,.35)' },
+        { name: 'Laptop', note: 'Last synced 2 hours ago', letter: 'L', tint: 'rgba(98,160,234,.18)', ink: '#b3d3fb', border: 'rgba(255,255,255,.09)' },
+        { name: 'Google Drive', note: '6 games · 25.4 MB of saves', letter: 'G', tint: 'rgba(255,255,255,.1)', ink: '#f3effa', border: 'rgba(255,255,255,.09)' },
+      ].map((x, i) => ({ ...x, delay: (0.1 + i * 0.08).toFixed(2) + 's' })),
+      games: [
+        { title: 'Ember Vale', detail: 'Synced 2 days ago from Desktop', cover: B + 'dbc8ccb163ddc4c9a27c160f1a41069b', status: 'Changed on this PC', pillBg: 'rgba(255,154,90,.15)', pillInk: '#ffc7a3', hasAction: true, action: 'Upload', history: [D, L, D, D, L], historyLabel: 'Last 5 versions' },
+        { title: 'Neon Drift', detail: 'Synced 2 hours ago from Laptop', cover: B + 'f672eeaaee953eb5770732624592b5e9', status: 'Newer save in the cloud', pillBg: 'rgba(98,160,234,.15)', pillInk: '#b3d3fb', hasAction: true, action: 'Download', history: [L, L, D, L, D], historyLabel: 'Last 5 versions' },
+        { title: 'Starfall Odyssey', detail: 'Synced 7 minutes ago from Desktop', cover: B + '8f21067809570ba40cb5ca6e4d863528', ...ok, history: [D, D, D, L, D], historyLabel: 'Last 5 versions' },
+        { title: 'Glasswing', detail: 'Synced 30 minutes ago from Desktop', cover: B + 'cf40ccf170101a5fb16961676ba1390f', ...ok, history: [D, L, L], historyLabel: 'Last 3 versions' },
+        { title: 'Hollow Pines', detail: 'Synced 5 hours ago from Laptop', cover: B + '27e739050df83244c72a4a4bff22182f', ...ok, history: [L, D, L, L], historyLabel: 'Last 4 versions' },
+      ].map((g, i) => ({ ...g, delay: (0.35 + i * 0.08).toFixed(2) + 's',
+        history: g.history.map((h, n) => ({ ...h, delay: (0.6 + i * 0.08 + n * 0.05).toFixed(2) + 's' })) })),
+    };
+  }
+}
+</script>
+</body>
+</html>

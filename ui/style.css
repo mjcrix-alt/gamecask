@@ -1,0 +1,517 @@
+/* GameCask: the look of its website. Dark, with a coral-to-purple accent and glass cards. */
+
+@define-color gc_bg #0d0b14;
+@define-color gc_text #f3effa;
+@define-color gc_muted #a69fb8;
+@define-color gc_orange #ff9a5a;
+@define-color gc_pink #f4506c;
+@define-color gc_purple #b534b8;
+
+/* libadwaita's own colours, so every standard widget matches */
+@define-color accent_bg_color #f4506c;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color #ff8a9b;
+@define-color window_bg_color #0d0b14;
+@define-color window_fg_color #f3effa;
+@define-color view_bg_color #110e1a;
+@define-color view_fg_color #f3effa;
+@define-color headerbar_bg_color transparent;
+@define-color headerbar_fg_color #f3effa;
+@define-color sidebar_bg_color rgba(255, 255, 255, 0.03);
+@define-color card_bg_color rgba(255, 255, 255, 0.045);
+@define-color dialog_bg_color #15121f;
+@define-color popover_bg_color #1b1726;
+@define-color success_color #2ec27e;
+
+window.gc-window,
+.gc-window {
+    font-family: "Adwaita Sans", "Inter", "Cantarell", sans-serif;
+    background-color: @gc_bg;
+    background-image:
+        radial-gradient(circle at 18% -10%, alpha(@gc_orange, 0.16), transparent 42%),
+        radial-gradient(circle at 105% 105%, alpha(@gc_purple, 0.2), transparent 45%);
+}
+
+.gc-window headerbar {
+    background: transparent;
+    box-shadow: none;
+}
+
+/* ---------- Sidebar ---------- */
+
+.gc-sidebar {
+    background: rgba(255, 255, 255, 0.03);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 18px 14px 16px;
+}
+
+.gc-brand {
+    font-weight: 800;
+    font-size: 15pt;
+    margin-bottom: 18px;
+}
+
+.gc-nav {
+    background: transparent;
+}
+
+.gc-nav row {
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin: 2px 0;
+    color: #c9c2d8;
+    font-weight: 500;
+    transition: background 200ms ease;
+}
+
+.gc-nav row:hover {
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.gc-nav row:selected {
+    color: white;
+    font-weight: 600;
+    background-image: linear-gradient(135deg, @gc_orange, @gc_pink 55%, @gc_purple);
+    box-shadow: 0 8px 22px -10px alpha(@gc_pink, 0.8);
+}
+
+.gc-nav-badge {
+    border-radius: 99px;
+    padding: 1px 8px;
+    min-width: 12px;
+    font-size: 9pt;
+    font-weight: 750;
+    background: alpha(@gc_pink, 0.22);
+    color: #ffb3c1;
+}
+
+.gc-nav row:selected .gc-nav-badge {
+    background: rgba(255, 255, 255, 0.24);
+    color: white;
+}
+
+.gc-sync-status {
+    border-radius: 14px;
+    padding: 12px 14px;
+    background: alpha(@success_color, 0.08);
+    border: 1px solid alpha(@success_color, 0.25);
+    font-size: 10pt;
+}
+
+.gc-sync-status.gc-off {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.08);
+}
+
+.gc-dot {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 99px;
+    background: @success_color;
+}
+
+.gc-sync-status.gc-off .gc-dot {
+    background: @gc_muted;
+}
+
+/* ---------- Buttons ---------- */
+
+button.gc-primary {
+    color: white;
+    font-weight: 700;
+    border-radius: 99px;
+    padding: 10px 24px;
+    background-image: linear-gradient(135deg, @gc_orange, @gc_pink 55%, @gc_purple);
+    box-shadow: 0 10px 26px -10px alpha(@gc_pink, 0.9);
+    transition: box-shadow 250ms ease, transform 250ms ease;
+}
+
+button.gc-primary:hover {
+    box-shadow: 0 14px 34px -10px alpha(@gc_pink, 1);
+    transform: translateY(-2px);
+}
+
+button.gc-ghost {
+    border-radius: 99px;
+    padding: 8px 18px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    transition: background 200ms ease;
+}
+
+button.gc-ghost:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+button.gc-danger {
+    border-radius: 99px;
+    padding: 8px 18px;
+    font-weight: 600;
+    color: #ffb3b6;
+    background: alpha(#ed333b, 0.1);
+    border: 1px solid alpha(#ed333b, 0.35);
+}
+
+button.gc-round {
+    border-radius: 99px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+}
+
+button.gc-round-sm {
+    border-radius: 99px;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+}
+
+/* ---------- Library ---------- */
+
+entry.gc-search {
+    border-radius: 99px;
+    min-height: 40px;
+    padding: 0 14px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.gc-hero {
+    border-radius: 24px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 40px 80px -40px alpha(@gc_purple, 0.7);
+}
+
+.gc-hero-shade {
+    background-image: linear-gradient(90deg, alpha(@gc_bg, 0.94), alpha(@gc_bg, 0.55) 45%, alpha(@gc_bg, 0) 78%);
+}
+
+.gc-game-shade {
+    background-image: linear-gradient(180deg, alpha(@gc_bg, 0.3), alpha(@gc_bg, 0.15) 40%, @gc_bg);
+}
+
+.gc-eyebrow {
+    font-size: 9pt;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #ffb79a;
+}
+
+.gc-title-xl {
+    font-size: 34pt;
+    font-weight: 800;
+    letter-spacing: -1px;
+}
+
+.gc-title-l {
+    font-size: 22pt;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+}
+
+.gc-heading {
+    font-size: 15pt;
+    font-weight: 750;
+}
+
+.gc-muted {
+    color: @gc_muted;
+}
+
+.gc-chip {
+    border-radius: 99px;
+    padding: 4px 11px;
+    font-size: 9.5pt;
+    background: rgba(255, 255, 255, 0.1);
+    color: #d6d0e3;
+}
+
+.gc-chip.gc-good {
+    background: alpha(@success_color, 0.18);
+    color: #a8f0cb;
+}
+
+.gc-chip.gc-warn {
+    background: alpha(@gc_orange, 0.16);
+    color: #ffc7a3;
+}
+
+.gc-chip.gc-info {
+    background: alpha(#62a0ea, 0.16);
+    color: #b3d3fb;
+}
+
+.gc-chip.gc-bad {
+    background: alpha(#ed333b, 0.18);
+    color: #ffb3b6;
+}
+
+flowbox.gc-grid > flowboxchild {
+    padding: 0;
+    border-radius: 16px;
+    background: transparent;
+}
+
+flowbox.gc-grid > flowboxchild:focus-visible {
+    outline: 2px solid @gc_pink;
+    outline-offset: 4px;
+}
+
+.gc-tile .gc-cover {
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    transition: transform 300ms cubic-bezier(0.2, 0.7, 0.2, 1), box-shadow 300ms ease, border-color 300ms ease;
+}
+
+.gc-tile:hover .gc-cover {
+    transform: translateY(-6px);
+    border-color: alpha(@gc_pink, 0.6);
+    box-shadow: 0 18px 40px -12px alpha(@gc_pink, 0.65);
+}
+
+.gc-tile-title {
+    font-weight: 600;
+}
+
+/* ---------- Cards ---------- */
+
+.gc-card {
+    border-radius: 20px;
+    padding: 18px 20px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.gc-stat-value {
+    font-size: 13pt;
+    font-weight: 750;
+}
+
+.gc-cover-big {
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.8);
+}
+
+/* ---------- Banners ---------- */
+
+banner > revealer > widget {
+    background-image: linear-gradient(90deg, alpha(@gc_orange, 0.16), alpha(@gc_purple, 0.16));
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+
+/* ---------- Saves ---------- */
+
+.gc-pc {
+    min-width: 42px;
+    min-height: 42px;
+    border-radius: 12px;
+    font-weight: 800;
+    font-size: 13pt;
+}
+
+.gc-pc-chip {
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 7px;
+    font-size: 8.5pt;
+    font-weight: 800;
+}
+
+.gc-pc-orange { background: alpha(@gc_orange, 0.18); color: #ffc7a3; }
+.gc-pc-blue { background: alpha(#62a0ea, 0.18); color: #b3d3fb; }
+.gc-pc-green { background: alpha(@success_color, 0.18); color: #a8f0cb; }
+.gc-pc-purple { background: alpha(@gc_purple, 0.22); color: #f0b8f2; }
+.gc-pc-plain { background: rgba(255, 255, 255, 0.1); color: @gc_text; }
+
+.gc-save-row {
+    padding: 10px 16px 10px 10px;
+}
+
+.gc-thumb {
+    border-radius: 9px;
+}
+
+/* ---------- Standard widgets in the new look ---------- */
+
+switch:checked {
+    background-image: linear-gradient(135deg, @gc_orange, @gc_pink 55%, @gc_purple);
+}
+
+progressbar > trough {
+    min-height: 10px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+progressbar > trough > progress {
+    min-height: 10px;
+    border-radius: 99px;
+    background-image: linear-gradient(90deg, @gc_orange, @gc_pink, @gc_purple);
+}
+
+.boxed-list,
+list.boxed-list {
+    background: rgba(255, 255, 255, 0.045);
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: none;
+}
+
+button.suggested-action {
+    background-image: linear-gradient(135deg, @gc_orange, @gc_pink 55%, @gc_purple);
+    color: white;
+}
+
+.gc-stage-card {
+    border-radius: 18px;
+    padding: 6px 4px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+/* ---------- Storage ---------- */
+
+.gc-drive-card {
+    border-radius: 20px;
+    padding: 18px 20px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.gc-drive-card.gc-full {
+    border-color: alpha(#ed333b, 0.4);
+}
+
+.gc-move-card {
+    border-radius: 20px;
+    padding: 20px;
+    background-image: linear-gradient(160deg, alpha(@gc_orange, 0.14), alpha(@gc_purple, 0.14));
+    border: 1px solid alpha(@gc_pink, 0.35);
+}
+
+.gc-drive-icon {
+    min-width: 38px;
+    min-height: 38px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.07);
+}
+
+
+/* ---------- Downloads ---------- */
+
+.gc-download-cover {
+    border-radius: 10px;
+    background-image: linear-gradient(145deg, alpha(@gc_orange, 0.14), alpha(@gc_purple, 0.22));
+    border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.gc-download-card {
+    padding: 15px 20px 15px 14px;
+    border-radius: 20px;
+    transition: border-color 220ms ease, background 220ms ease;
+}
+
+.gc-download-card.gc-download-active {
+    background-image: linear-gradient(160deg, alpha(@gc_orange, 0.09), alpha(@gc_purple, 0.1));
+    border-color: alpha(@gc_pink, 0.35);
+}
+
+.gc-download-card.gc-download-error {
+    border-color: alpha(#ed333b, 0.45);
+}
+
+.gc-download-card.gc-download-dim {
+    opacity: 0.6;
+}
+
+/* ---------- Preferences ---------- */
+
+.gc-badge {
+    min-width: 34px;
+    min-height: 34px;
+    border-radius: 10px;
+    color: white;
+    background-image: linear-gradient(135deg, @gc_orange, @gc_pink 55%, @gc_purple);
+}
+
+button.gc-prefs-button:checked {
+    color: white;
+    background-image: linear-gradient(135deg, @gc_orange, @gc_pink 55%, @gc_purple);
+    box-shadow: 0 8px 22px -10px alpha(@gc_pink, 0.8);
+}
+
+.gc-card preferencesgroup > box > box.header {
+    margin-bottom: 0;
+}
+
+/* ---------- Motion (GNOME's "Reduce animations" turns these off) ---------- */
+
+@keyframes gc-rise {
+    from { opacity: 0; transform: translateY(18px); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes gc-pop {
+    from { opacity: 0; transform: scale(0.9); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes gc-drift {
+    from { transform: scale(1); }
+    to { transform: scale(1.06) translate(-12px, -6px); }
+}
+
+.gc-rise { animation: gc-rise 650ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+.gc-pop { animation: gc-pop 550ms cubic-bezier(0.3, 1.4, 0.5, 1) backwards; }
+.gc-drift { animation: gc-drift 22s ease-in-out infinite alternate; }
+
+.gc-d1 { animation-delay: 60ms; }
+.gc-d2 { animation-delay: 120ms; }
+.gc-d3 { animation-delay: 180ms; }
+.gc-d4 { animation-delay: 240ms; }
+.gc-d5 { animation-delay: 300ms; }
+.gc-d6 { animation-delay: 360ms; }
+.gc-d7 { animation-delay: 420ms; }
+.gc-d8 { animation-delay: 480ms; }
+.gc-d9 { animation-delay: 540ms; }
+.gc-d10 { animation-delay: 600ms; }
+
+/* ---------- Older parts of the app ---------- */
+
+.cover-frame {
+    border-radius: 10px;
+    background: alpha(@accent_bg_color, 0.2);
+}
+
+.cover-placeholder-title {
+    font-weight: 800;
+    font-size: 13pt;
+    padding: 10px;
+}
+
+.card-button {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+}
+
+.stage-active {
+    font-weight: 700;
+    color: @accent_color;
+}
+
+.stage-done {
+    color: @success_color;
+}
+
+.stage-pending {
+    opacity: 0.55;
+}
+
+.disk-metric-label {
+    font-family: monospace;
+    font-size: 10pt;
+}

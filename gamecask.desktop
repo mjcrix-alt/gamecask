@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=GameCask
+Comment=Install Windows games into isolated Gaming Bottles, with Steam artwork and controller layouts
+Exec=python3 /home/michael/Projects/gamecask/main.py %U
+Icon=/home/michael/Projects/gamecask/icons/hicolor/scalable/apps/io.github.mjcrix.GameCask.svg
+Terminal=false
+Type=Application
+Categories=Game;GTK;
+StartupNotify=true
+MimeType=x-scheme-handler/magnet;
+StartupWMClass=io.github.mjcrix.GameCask

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GameCask library</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#f3effa}a:hover{color:#ffffff}
+.nav-link:hover{background:rgba(255,255,255,.06)}
+.card:hover{transform:translateY(-6px)}
+.card:hover .cover{box-shadow:0 18px 40px -12px rgba(244,80,108,.65);border-color:rgba(244,80,108,.6)}
+@keyframes drift{to{transform:translate(60px,40px) scale(1.12)}}
+@keyframes rise{from{opacity:0;transform:translateY(22px)}}
+@keyframes pop{from{opacity:0;transform:scale(.88)}}
+@keyframes grow{from{transform:scaleX(0)}}
+@keyframes kb{to{transform:scale(1.08) translate(-1.5%,-1%)}}
+.rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) both}
+.pop{animation:pop .6s cubic-bezier(.3,1.5,.5,1) both}
+.grow{transform-origin:left center;animation:grow 1.3s cubic-bezier(.2,.7,.2,1) both}
+.kb{animation:kb 22s ease-in-out infinite alternate}
+@media (prefers-reduced-motion: reduce){.rise,.pop,.grow,.kb,.glow,.sheen,.pulse{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; position: relative; overflow: hidden; background: #0d0b14; color: #f3effa; font-family: Inter, system-ui, sans-serif; display: flex">
+  <div class="glow" aria-hidden="true" style="position: absolute; width: 620px; height: 620px; border-radius: 50%; background: #ff9a5a; opacity: .18; filter: blur(110px); top: -260px; left: 120px; animation: drift 24s ease-in-out infinite alternate"></div>
+  <div class="glow" aria-hidden="true" style="position: absolute; width: 620px; height: 620px; border-radius: 50%; background: #b534b8; opacity: .2; filter: blur(110px); bottom: -300px; right: -120px; animation: drift 28s ease-in-out infinite alternate-reverse"></div>
+
+  <nav aria-label="Main" style="position: relative; width: 232px; flex: none; box-sizing: border-box; padding: 24px 16px; display: flex; flex-direction: column; gap: 6px; background: rgba(255,255,255,.03); border-right: 1px solid rgba(255,255,255,.08)">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 0 8px 22px">
+      <img src="/_blob/400ba04dbf5b14f5da129caf8da27426" alt="" style="width: 34px; height: 34px">
+      <span style="font-weight: 750; font-size: 18px">GameCask</span>
+    </div>
+    <a href="#" aria-current="page" style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; text-decoration: none; font-weight: 600; font-size: 14px; background: linear-gradient(135deg,#ff9a5a,#f4506c 55%,#b534b8); box-shadow: 0 8px 24px -10px rgba(244,80,108,.8)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Library</a>
+    <a class="nav-link" href="Saves.dc.html" style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; text-decoration: none; font-weight: 500; font-size: 14px; color: #c9c2d8">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 12.5 3.5 3.5 0 0 0 6 19Z"/></svg>Saves</a>
+    <a class="nav-link" href="Storage.dc.html" style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; text-decoration: none; font-weight: 500; font-size: 14px; color: #c9c2d8">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>Storage</a>
+    <a href="Installing.dc.html" style="margin-top: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px; border-radius: 999px; text-decoration: none; font-weight: 650; font-size: 14px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Install a Game</a>
+    <div style="flex: 1"></div>
+    <div style="padding: 14px; border-radius: 14px; background: rgba(46,194,126,.08); border: 1px solid rgba(46,194,126,.25); font-size: 12.5px; line-height: 1.5">
+      <div style="display: flex; align-items: center; gap: 8px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #2ec27e"></span>Saves in sync</div>
+      <div style="color: #a69fb8">Desktop · checked 4 min ago</div>
+    </div>
+    <a class="nav-link" href="Preferences.dc.html" style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; text-decoration: none; font-weight: 500; font-size: 14px; color: #c9c2d8">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>Preferences</a>
+  </nav>
+
+  <main style="position: relative; flex: 1; min-width: 0; box-sizing: border-box; padding: 24px 36px 0; display: flex; flex-direction: column; gap: 26px">
+    <div class="rise" style="display: flex; align-items: center; gap: 12px">
+      <label style="flex: 1; max-width: 420px; display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 44px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.09); color: #a69fb8; font-size: 14px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Search games</span>
+        <input placeholder="Search your games" style="flex: 1; background: none; border: 0; outline: none; color: #f3effa; font: inherit">
+      </label>
+      <div style="flex: 1"></div>
+      <a href="#" style="display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 999px; background: rgba(255,154,90,.1); border: 1px solid rgba(255,154,90,.3); font-size: 13px; font-weight: 600; text-decoration: none; color: #ffd2b5">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Update available</a>
+      <a href="#" style="display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.09); font-size: 13px; font-weight: 600; text-decoration: none">Import from Bottles</a>
+    </div>
+
+    <a class="rise" href="Game.dc.html" style="animation-delay: .1s; position: relative; display: block; height: 260px; border-radius: 24px; overflow: hidden; text-decoration: none; border: 1px solid rgba(255,255,255,.1); box-shadow: 0 40px 90px -40px rgba(181,52,184,.7)">
+      <img class="kb" src="/_blob/d056bb104f3468e2ac7af7cdd7183be6" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover">
+      <div style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(13,11,20,.92) 0%, rgba(13,11,20,.55) 45%, rgba(13,11,20,0) 75%)"></div>
+      <div class="rise" style="animation-delay: .3s; position: absolute; left: 36px; top: 36px; bottom: 36px; display: flex; flex-direction: column; justify-content: center; gap: 14px; max-width: 460px">
+        <div style="font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #ffb79a">Continue playing</div>
+        <div style="font-size: 44px; font-weight: 800; letter-spacing: -.03em; line-height: 1">Starfall Odyssey</div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: #d6d0e3">
+          <span style="padding: 5px 11px; border-radius: 999px; background: rgba(255,255,255,.1)">Played yesterday</span>
+          <span style="padding: 5px 11px; border-radius: 999px; background: rgba(255,255,255,.1)">68.4 GB · Main SSD</span>
+          <span style="padding: 5px 11px; border-radius: 999px; background: rgba(46,194,126,.18); color: #a8f0cb">Saves up to date</span>
+        </div>
+        <span style="margin-top: 6px; align-self: flex-start; display: inline-flex; align-items: center; gap: 10px; padding: 13px 26px; border-radius: 999px; font-weight: 700; font-size: 15px; background: linear-gradient(135deg,#ff9a5a,#f4506c 55%,#b534b8); box-shadow: 0 12px 30px -10px rgba(244,80,108,.9)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>Play</span>
+      </div>
+    </a>
+
+    <section aria-labelledby="games-h" style="display: flex; flex-direction: column; gap: 16px; min-height: 0">
+      <div class="rise" style="animation-delay: .25s; display: flex; align-items: baseline; gap: 12px">
+        <h1 id="games-h" style="margin: 0; font-size: 22px; font-weight: 750; letter-spacing: -.02em">Your games</h1>
+        <span style="color: #a69fb8; font-size: 13px">8 games · 363 GB</span>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 18px">
+        <sc-for list="{{games}}" as="g" hint-placeholder-count="7">
+          <div class="rise" style="animation-delay: {{g.delay}}"><a class="card" href="Game.dc.html" style="display: flex; flex-direction: column; gap: 8px; text-decoration: none; transition: transform .3s">
+            <div class="cover" style="position: relative; aspect-ratio: 2 / 3; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255,255,255,.1); transition: box-shadow .3s, border-color .3s">
+              <img src="{{g.cover}}" alt="{{g.title}} cover" style="width: 100%; height: 100%; object-fit: cover; display: block">
+              <span title="{{g.syncLabel}}" style="position: absolute; top: 8px; right: 8px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #0d0b14; background: {{g.syncColor}}"></span>
+            </div>
+            <div style="font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{g.title}}</div>
+            <div style="font-size: 12px; color: #a69fb8; margin-top: -4px">{{g.size}}</div>
+          </a></div>
+        </sc-for>
+      </div>
+    </section>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const B = '/_blob/';
+    const ok = { syncColor: '#2ec27e', syncLabel: 'Saves up to date' };
+    const cloud = { syncColor: '#62a0ea', syncLabel: 'Newer save in the cloud' };
+    const here = { syncColor: '#ff9a5a', syncLabel: 'Changed on this PC' };
+    const list = [
+        { title: 'Ember Vale', size: '97.1 GB', cover: B + 'dbc8ccb163ddc4c9a27c160f1a41069b', ...here },
+        { title: 'Neon Drift', size: '41.2 GB', cover: B + 'f672eeaaee953eb5770732624592b5e9', ...cloud },
+        { title: 'Glasswing', size: '54.6 GB', cover: B + 'cf40ccf170101a5fb16961676ba1390f', ...ok },
+        { title: 'Tidebreaker', size: '35.9 GB', cover: B + 'd7ab2520f01a3667b4b04531bc8ff891', ...ok },
+        { title: 'Hollow Pines', size: '23.7 GB', cover: B + '27e739050df83244c72a4a4bff22182f', ...ok },
+        { title: 'Iron Harbor', size: '29.8 GB', cover: B + '682264513626cb8bd2c15fd77d97a59f', ...ok },
+        { title: 'Skyward Relay', size: '12.3 GB', cover: B + '0650e92f81c855bc9822306181933d5f', ...ok },
+    ];
+    return { games: list.map((g, i) => ({ ...g, delay: (0.35 + i * 0.07).toFixed(2) + 's' })) };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Game page</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#f3effa}a:hover{color:#ffffff}
+.ghost:hover{background:rgba(255,255,255,.12)}
+@keyframes rise{from{opacity:0;transform:translateY(22px)}}
+@keyframes pop{from{opacity:0;transform:scale(.88)}}
+@keyframes grow{from{transform:scaleX(0)}}
+@keyframes kb{to{transform:scale(1.08) translate(-1.5%,-1%)}}
+.rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) both}
+.pop{animation:pop .6s cubic-bezier(.3,1.5,.5,1) both}
+.grow{transform-origin:left center;animation:grow 1.3s cubic-bezier(.2,.7,.2,1) both}
+.kb{animation:kb 22s ease-in-out infinite alternate}
+@media (prefers-reduced-motion: reduce){.rise,.pop,.grow,.kb,.glow,.sheen,.pulse{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; position: relative; overflow: hidden; background: #0d0b14; color: #f3effa; font-family: Inter, system-ui, sans-serif">
+  <div style="position: absolute; inset: 0 0 auto 0; height: 380px; overflow: hidden">
+    <img class="kb" src="/_blob/e2e015a0af1cbc460f0fc63419a6a330" alt="" style="width: 100%; height: 100%; object-fit: cover; display: block">
+    <div style="position: absolute; inset: 0; background: linear-gradient(180deg, rgba(13,11,20,.35) 0%, rgba(13,11,20,.2) 40%, #0d0b14 100%)"></div>
+  </div>
+
+  <div style="position: relative; box-sizing: border-box; height: 100%; padding: 24px 44px 32px; display: flex; flex-direction: column">
+    <a href="Main.dc.html" class="ghost" style="align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px; border-radius: 999px; background: rgba(13,11,20,.5); border: 1px solid rgba(255,255,255,.14); text-decoration: none; font-size: 13px; font-weight: 600">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Library</a>
+
+    <div style="margin-top: 96px; display: flex; align-items: flex-end; gap: 28px">
+      <img class="pop" src="/_blob/dbc8ccb163ddc4c9a27c160f1a41069b" alt="Ember Vale cover" style="animation-delay: .1s; width: 150px; height: 225px; object-fit: cover; border-radius: 16px; border: 1px solid rgba(255,255,255,.15); box-shadow: 0 30px 60px -20px rgba(0,0,0,.8)">
+      <div class="rise" style="animation-delay: .2s; flex: 1; display: flex; flex-direction: column; gap: 14px; padding-bottom: 4px">
+        <h1 style="margin: 0; font-size: 54px; font-weight: 800; letter-spacing: -.035em; line-height: 1">Ember Vale</h1>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: #d6d0e3">
+          <span style="padding: 5px 11px; border-radius: 999px; background: rgba(255,255,255,.1)">Last played 2 days ago</span>
+          <span style="padding: 5px 11px; border-radius: 999px; background: rgba(255,255,255,.1)">Installed 12 Dec 2026</span>
+          <span style="padding: 5px 11px; border-radius: 999px; background: rgba(255,255,255,.1)">In Steam</span>
+        </div>
+      </div>
+      <div class="rise" style="animation-delay: .3s; display: flex; gap: 10px; padding-bottom: 4px">
+        <button class="ghost" aria-label="Settings and artwork" style="width: 50px; height: 50px; border-radius: 50%; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #f3effa; display: grid; place-items: center; cursor: pointer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+        <button style="display: inline-flex; align-items: center; gap: 10px; height: 50px; padding: 0 30px; border: 0; border-radius: 999px; font: inherit; font-weight: 700; font-size: 16px; color: #fff; cursor: pointer; background: linear-gradient(135deg,#ff9a5a,#f4506c 55%,#b534b8); box-shadow: 0 14px 34px -10px rgba(244,80,108,.9)">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>Play</button>
+      </div>
+    </div>
+
+    <div style="margin-top: 30px; flex: 1; min-height: 0; display: grid; grid-template-columns: 1.35fr 1fr; gap: 20px">
+      <div style="display: flex; flex-direction: column; gap: 20px; min-height: 0">
+        <section class="rise" aria-labelledby="saves-h" style="animation-delay: .4s; padding: 20px 22px; border-radius: 20px; background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.09); display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; align-items: center; gap: 12px">
+            <h2 id="saves-h" style="margin: 0; font-size: 16px; font-weight: 700">Saves</h2>
+            <span style="padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(255,154,90,.14); color: #ffc7a3">Changed on this PC</span>
+            <div style="flex: 1"></div>
+            <button style="height: 36px; padding: 0 16px; border-radius: 999px; border: 0; font: inherit; font-size: 13px; font-weight: 650; color: #fff; cursor: pointer; background: linear-gradient(135deg,#ff9a5a,#f4506c 55%,#b534b8)">Upload now</button>
+          </div>
+          <div style="display: flex; gap: 10px">
+            <sc-for list="{{versions}}" as="v" hint-placeholder-count="3">
+              <div class="pop" style="animation-delay: {{v.delay}}; flex: 1; padding: 12px 14px; border-radius: 14px; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.06)">
+                <div style="font-size: 13px; font-weight: 600">{{v.when}}</div>
+                <div style="font-size: 12px; color: #a69fb8; margin-top: 2px">{{v.detail}}</div>
+              </div>
+            </sc-for>
+          </div>
+        </section>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px">
+          <sc-for list="{{stats}}" as="s" hint-placeholder-count="3">
+            <div class="rise" style="animation-delay: {{s.delay}}; padding: 16px 18px; border-radius: 18px; background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.09)">
+              <div style="font-size: 12px; color: #a69fb8">{{s.label}}</div>
+              <div style="font-size: 20px; font-weight: 750; margin-top: 4px; letter-spacing: -.01em">{{s.value}}</div>
+              <div style="font-size: 12px; color: #c9c2d8; margin-top: 2px">{{s.note}}</div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+
+      <section class="rise" aria-labelledby="setup-h" style="animation-delay: .45s; padding: 20px 22px; border-radius: 20px; background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.09); display: flex; flex-direction: column; gap: 4px">
+        <h2 id="setup-h" style="margin: 0 0 6px; font-size: 16px; font-weight: 700">How it starts</h2>
+        <sc-for list="{{settings}}" as="o" hint-placeholder-count="4">
+          <div class="rise" style="animation-delay: {{o.delay}}; display: flex; align-items: center; gap: 14px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,.06)">
+            <div style="flex: 1; min-width: 0">
+              <div style="font-size: 13.5px; font-weight: 600">{{o.title}}</div>
+              <div style="font-size: 12px; color: #a69fb8; margin-top: 1px">{{o.note}}</div>
+            </div>
+            <span role="switch" aria-checked="true" aria-label="{{o.title}}" style="width: 40px; height: 24px; border-radius: 999px; background: linear-gradient(135deg,#ff9a5a,#f4506c 55%,#b534b8); position: relative; flex: none"><span style="position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff"></span></span>
+          </div>
+        </sc-for>
+        <div style="flex: 1"></div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; padding-top: 8px">
+          <button class="ghost" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05); color: #f3effa; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer">Move to another drive…</button>
+          <button class="ghost" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05); color: #f3effa; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer">Change game program…</button>
+          <button style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(237,51,59,.35); background: rgba(237,51,59,.1); color: #ffb3b6; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer">Uninstall</button>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const d = (base, step) => (x, i) => ({ ...x, delay: (base + i * step).toFixed(2) + 's' });
+    return {
+      versions: [
+        { when: 'Today, 21:40', detail: 'This PC · not uploaded yet' },
+        { when: '25 Dec, 18:12', detail: 'From Desktop · 13.5 MB' },
+        { when: '23 Dec, 22:05', detail: 'From Laptop · 13.1 MB' },
+      ].map(d(0.55, 0.08)),
+      stats: [
+        { label: 'Size', value: '97.1 GB', note: 'Main SSD · 412 GB free' },
+        { label: 'Display', value: '4K · 120 Hz', note: 'HDR on · matched to monitor' },
+        { label: 'Bottle', value: 'Ember-Vale', note: 'Wayland driver' },
+      ].map(d(0.5, 0.08)),
+      settings: [
+        { title: 'Steam keep-alive', note: 'Steam Input stays on until the game closes' },
+        { title: 'Back paddles', note: 'L4 → A · L5 → X · R4 → B · R5 → Y' },
+        { title: 'Match the monitor', note: 'Resolution, refresh rate and HDR' },
+        { title: 'Sync saves', note: 'Uploads when you quit, checks before you play' },
+      ].map(d(0.55, 0.07)),
+    };
+  }
+}
+</script>
+</body>
+</html>
