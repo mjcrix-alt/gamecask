@@ -131,6 +131,7 @@ class ExeCandidate:
     size_bytes: int
     score: int
     notes: str = ""
+    launch_args: str = ""
 
 
 @dataclass
@@ -182,6 +183,7 @@ class InstalledGame(_Record):
     bottle_path: str = ""
     install_dir: str = ""
     exe_path: str = ""
+    launch_args: str = ""
     shortcut_exe: str = ""
     wrapper_script_path: str = ""
     wrapper_applied: bool = False

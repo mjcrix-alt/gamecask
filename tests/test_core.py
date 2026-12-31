@@ -18,6 +18,7 @@ from core.controller import (
 from core.installer import (
     RepackInstaller,
     find_setup_exe,
+    parse_windows_lnk,
     patch_cls_and_arc_ini,
     scan_game_executables,
 )
@@ -409,6 +410,97 @@ class CoreLogicTests(unittest.TestCase):
             self.assertEqual(s.proxy_host, "")
             self.assertTrue(s.downloads_dir)
             self.assertTrue(s.proxy_enabled)
+
+    def test_lnk_shortcut_launch_args_discovered_and_propagated(self) -> None:
+        import struct
+
+        def make_lnk(win_target: str, arguments: str) -> bytes:
+            flags = 0x02 | 0x20 | 0x80  # HasLinkInfo | HasArguments | IsUnicode
+            header = bytearray(0x4C)
+            struct.pack_into("<I", header, 0, 0x4C)
+            struct.pack_into("<I", header, 0x14, flags)
+
+            target_bytes = win_target.encode("cp1252") + b"\x00"
+            suffix_bytes = b"\x00"
+            # Minimal LinkInfo header (0x1C bytes) + 16-byte dummy VolumeID
+            info_hdr = 0x1C
+            vol_id = struct.pack("<IIII", 16, 0, 0, 0)
+            lbp_off = info_hdr + len(vol_id)
+            cps_off = lbp_off + len(target_bytes)
+            info_body = vol_id + target_bytes + suffix_bytes
+            info_size = info_hdr + len(info_body)
+            link_info = (
+                struct.pack("<IIIIIII", info_size, info_hdr, 0x01, info_hdr, lbp_off, 0, cps_off)
+                + info_body
+            )
+
+            args_u = (arguments + "\x00").encode("utf-16-le")
+            str_data = struct.pack("<H", len(arguments) + 1) + args_u
+            return bytes(header) + link_info + str_data
+
+        args = "-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -OVERRIDELANGUAGE=INT"
+        with tempfile.TemporaryDirectory() as tmp:
+            bottle = Path(tmp) / "GameBottle"
+            exe = bottle / "drive_c" / "Games" / "Space RPG" / "Game" / "Binaries" / "Win64" / "SpaceRPG.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"MZ" + b"\x00" * (20 * 1024 * 1024))
+            launcher = bottle / "drive_c" / "Games" / "Space RPG" / "Game" / "Launcher" / "SpaceRPGLauncher.exe"
+            launcher.parent.mkdir(parents=True)
+            launcher.write_bytes(b"MZ" + b"\x00" * (1024 * 1024))
+
+            lnk = bottle / "drive_c" / "users" / "Public" / "Desktop" / "Space RPG.lnk"
+            lnk.parent.mkdir(parents=True)
+            lnk.write_bytes(
+                make_lnk(r"C:\Games\Space RPG\Game\Binaries\Win64\SpaceRPG.exe", args)
+            )
+
+            self.assertEqual(
+                parse_windows_lnk(lnk),
+                (r"C:\Games\Space RPG\Game\Binaries\Win64\SpaceRPG.exe", args),
+            )
+
+            best, candidates = scan_game_executables(
+                bottle, bottle / "drive_c" / "Games" / "Space RPG", "Space RPG"
+            )
+            self.assertEqual(best, exe)
+            self.assertEqual(candidates[0].launch_args, args)
+
+            analysis = analyze_wrapper_requirement(
+                bottle / "drive_c" / "Games" / "Space RPG", exe, candidates
+            )
+            backend = BottlesBackendInfo(
+                kind="native",
+                base_cmd=("/usr/bin/bottles-cli",),
+                data_root=Path(tmp) / "bottles-data",
+                bottles_root=Path(tmp) / "bottles-data" / "bottles",
+                version="52.0",
+            )
+            wrapper = generate_steam_launch_wrapper(
+                game_title="Space RPG",
+                bottle_name="Space RPG",
+                bottle_path=bottle,
+                launch_exe=exe,
+                analysis=analysis,
+                backend=backend,
+                launch_args=args,
+                scripts_dir=Path(tmp) / "bin",
+                state_dir=Path(tmp) / "state",
+            )
+            content = wrapper.read_text(encoding="utf-8")
+            self.assertIn("EXE_ARGS=(-NoHomeDir -SeekFreeLoadingPCConsole -Subtitles 20 -OVERRIDELANGUAGE=INT)", content)
+            self.assertIn('-- "${EXE_ARGS[@]}" "$@"', content)
+            self.assertEqual(subprocess.run(["bash", "-n", str(wrapper)]).returncode, 0)
+
+            spec = SteamManager().build_shortcut_launch_spec(
+                app_name="Space RPG",
+                bottle_name="Space RPG",
+                bottle_path=bottle,
+                game_exe=exe,
+                backend=backend,
+                launch_policy=LaunchPolicy.BOTTLES_CLI,
+                launch_args=args,
+            )
+            self.assertIn(f" -- {args}", spec.launch_options)
 
 
 if __name__ == "__main__":

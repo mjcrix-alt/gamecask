@@ -148,6 +148,7 @@ def generate_steam_launch_wrapper(
     analysis: WrapperAnalysis,
     backend: BottlesBackendInfo,
     strip_overlay_preload: bool = False,
+    launch_args: str = "",
     scripts_dir: Path | None = None,
     state_dir: Path | None = None,
     other_game_folders: list[Path] | None = None,
@@ -169,10 +170,25 @@ def generate_steam_launch_wrapper(
     quoted_pattern = shlex.quote(analysis.game_pattern)
     quoted_log = shlex.quote(str(log_path))
 
+    raw_args = launch_args.strip()
+    if raw_args:
+        try:
+            arg_tokens = shlex.split(raw_args)
+        except ValueError:
+            arg_tokens = raw_args.split()
+    else:
+        arg_tokens = []
+    exe_args_decl = (
+        f"EXE_ARGS=({' '.join(shlex.quote(tok) for tok in arg_tokens)})\n"
+        if arg_tokens
+        else ""
+    )
+    cli_args_suffix = '-- "${EXE_ARGS[@]}" "$@"' if arg_tokens else '"$@"'
+
     if backend.is_flatpak:
         cli_launch_line = (
             f'flatpak run --filesystem={shlex.quote(str(launch_exe.parent))}:rw '
-            f'--command=bottles-cli com.usebottles.bottles run -b "$BOTTLE" -e "$EXE" "$@" >> "$LOG" 2>&1 &'
+            f'--command=bottles-cli com.usebottles.bottles run -b "$BOTTLE" -e "$EXE" {cli_args_suffix} >> "$LOG" 2>&1 &'
         )
         wineserver_reset_block = """# Stop any lingering outside-Steam wineserver inside Flatpak Bottles so winebus
 # inherits Steam's SDL_GAMECONTROLLER_IGNORE_DEVICES for Steam Controller back paddles.
@@ -180,7 +196,7 @@ flatpak run --command=bottles-cli com.usebottles.bottles shell -b "$BOTTLE" -i "
 for _ in $(seq 1 20); do game_running || break; sleep 0.5; done"""
     else:
         cli_bin = shlex.quote(backend.base_cmd[0])
-        cli_launch_line = f'{cli_bin} run -b "$BOTTLE" -e "$EXE" "$@" >> "$LOG" 2>&1 &'
+        cli_launch_line = f'{cli_bin} run -b "$BOTTLE" -e "$EXE" {cli_args_suffix} >> "$LOG" 2>&1 &'
         wineserver_reset_block = f"""# Wine's input driver (winebus) lives in the bottle's wineserver session and
 # reads Steam's SDL_GAMECONTROLLER_IGNORE_DEVICES only when it starts. Restart
 # any outside-Steam wineserver session so Steam Input (and L4/L5/R4/R5 paddles) hook cleanly.
@@ -247,7 +263,7 @@ fi
 BOTTLE={quoted_bottle}
 PREFIX={quoted_prefix}
 EXE={quoted_exe}
-GAME_PATTERN={quoted_pattern}
+{exe_args_decl}GAME_PATTERN={quoted_pattern}
 LOG={quoted_log}
 
 mkdir -p "$(dirname "$LOG")"

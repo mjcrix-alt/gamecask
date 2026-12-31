@@ -240,6 +240,7 @@ class SteamManager:
         launch_policy: LaunchPolicy,
         wrapper_script_path: Path | None = None,
         steam_dir: Path | None = None,
+        launch_args: str = "",
     ) -> ShortcutLaunchSpec:
         """Build clean `Exe`, `StartDir`, and `LaunchOptions` for `shortcuts.vdf`.
 
@@ -249,6 +250,8 @@ class SteamManager:
         themselves; for umu and Proton, `env -C` does it.
         """
         go_to_game = f"env -C {shlex.quote(str(game_exe.parent))} "
+        extra_args = launch_args.strip()
+        args_suffix = f" {extra_args}" if extra_args else ""
 
         shortcut_exe = launch_options = ""
         if wrapper_script_path is not None:
@@ -261,7 +264,7 @@ class SteamManager:
                 shortcut_exe = f'"{umu_bin}"'
                 launch_options = (
                     f'{go_to_game}WINEPREFIX={shlex.quote(str(bottle_path))} GAMEID=umu-default '
-                    f'%command% {shlex.quote(str(game_exe))}'
+                    f'%command% {shlex.quote(str(game_exe))}{args_suffix}'
                 )
             elif proton_bin:
                 shortcut_exe = f'"{proton_bin}"'
@@ -269,12 +272,14 @@ class SteamManager:
                     f'{go_to_game}STEAM_COMPAT_CLIENT_INSTALL_PATH={shlex.quote(str(root))} '
                     f'STEAM_COMPAT_DATA_PATH={shlex.quote(str(bottle_path))} '
                     f'WINEPREFIX={shlex.quote(str(bottle_path))} '
-                    f'%command% run {shlex.quote(str(game_exe))}'
+                    f'%command% run {shlex.quote(str(game_exe))}{args_suffix}'
                 )
 
         # Also the fallback if neither umu-run nor Proton is installed
         if not shortcut_exe:
-            shortcut_exe, launch_options = self._bottles_cli_target(bottle_name, game_exe, backend)
+            shortcut_exe, launch_options = self._bottles_cli_target(
+                bottle_name, game_exe, backend, launch_args=extra_args
+            )
 
         appid_32, appid_64 = compute_non_steam_appids(shortcut_exe, app_name)
         return ShortcutLaunchSpec(
@@ -290,7 +295,9 @@ class SteamManager:
         bottle_name: str,
         game_exe: Path,
         backend: BottlesBackendInfo,
+        launch_args: str = "",
     ) -> tuple[str, str]:
+        extra = f" -- {launch_args.strip()}" if launch_args.strip() else ""
         if backend.is_flatpak:
             flatpak_bin = backend.base_cmd[0]
             return (
@@ -298,13 +305,13 @@ class SteamManager:
                 (
                     f'run --filesystem={shlex.quote(str(game_exe.parent))}:rw '
                     f'--command=bottles-cli com.usebottles.bottles '
-                    f'run -b "{bottle_name}" -e "{game_exe}"'
+                    f'run -b "{bottle_name}" -e "{game_exe}"{extra}'
                 ),
             )
         cli_bin = backend.base_cmd[0]
         return (
             f'"{cli_bin}"',
-            f'run -b "{bottle_name}" -e "{game_exe}"',
+            f'run -b "{bottle_name}" -e "{game_exe}"{extra}',
         )
 
     # ------------------------------------------------------------------

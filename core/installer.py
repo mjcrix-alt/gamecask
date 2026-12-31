@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import threading
 import time
@@ -327,6 +328,179 @@ def estimate_unpacked_bytes(repack_dir: Path) -> int:
     return int(compressed * 2.15)
 
 
+def _read_null_terminated_bytes(data: bytes, offset: int, limit: int) -> str:
+    if offset < 0 or offset >= limit:
+        return ""
+    end = data.find(b"\x00", offset, limit)
+    if end == -1:
+        end = limit
+    return data[offset:end].decode("cp1252", errors="replace")
+
+
+def _read_null_terminated_utf16le(data: bytes, offset: int, limit: int) -> str:
+    if offset < 0 or offset >= limit:
+        return ""
+    end = offset
+    while end + 1 < limit and data[end : end + 2] != b"\x00\x00":
+        end += 2
+    return data[offset:end].decode("utf-16-le", errors="replace")
+
+
+def parse_windows_lnk(path: Path) -> tuple[str, str] | None:
+    """Parse a Windows Shell Link (`.lnk`) file and return `(windows_target_path, arguments)`.
+
+    Returns `None` if the file is not a valid `.lnk` shortcut.
+    """
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if len(data) < 0x4C:
+        return None
+    hdr_size = struct.unpack_from("<I", data, 0)[0]
+    if hdr_size != 0x4C:
+        return None
+
+    flags = struct.unpack_from("<I", data, 0x14)[0]
+    pos = 0x4C
+
+    # Optional LinkTargetIDList
+    if flags & 0x01:
+        if pos + 2 > len(data):
+            return None
+        id_size = struct.unpack_from("<H", data, pos)[0]
+        pos += 2 + id_size
+
+    # Optional LinkInfo (contains LocalBasePath + CommonPathSuffix)
+    target_path = ""
+    if flags & 0x02:
+        if pos + 12 > len(data):
+            return None
+        info_size, info_hdr, info_flags = struct.unpack_from("<III", data, pos)
+        info_end = min(len(data), pos + info_size)
+        if info_size < 12 or pos + info_size > len(data):
+            return None
+        if (info_flags & 0x01) and info_hdr >= 0x1C and pos + 0x1C <= info_end:
+            lbp_off = struct.unpack_from("<I", data, pos + 16)[0]
+            cps_off = struct.unpack_from("<I", data, pos + 24)[0]
+            if info_hdr >= 0x24 and pos + 0x24 <= info_end:
+                lbp_u, cps_u = struct.unpack_from("<II", data, pos + 28)
+                target_path = _read_null_terminated_utf16le(
+                    data, pos + lbp_u, info_end
+                ) + _read_null_terminated_utf16le(data, pos + cps_u, info_end)
+            else:
+                target_path = _read_null_terminated_bytes(
+                    data, pos + lbp_off, info_end
+                ) + _read_null_terminated_bytes(data, pos + cps_off, info_end)
+        pos += info_size
+
+    # Optional StringData in fixed MS-SHLLINK flag order
+    is_unicode = bool(flags & 0x80)
+    arguments = ""
+    for bit, field_name in (
+        (0x04, "name"),
+        (0x08, "rel_path"),
+        (0x10, "working_dir"),
+        (0x20, "arguments"),
+        (0x40, "icon"),
+    ):
+        if not (flags & bit):
+            continue
+        if pos + 2 > len(data):
+            break
+        nchars = struct.unpack_from("<H", data, pos)[0]
+        pos += 2
+        nbytes = nchars * 2 if is_unicode else nchars
+        if pos + nbytes > len(data):
+            break
+        raw = data[pos : pos + nbytes]
+        pos += nbytes
+        if field_name == "arguments":
+            arguments = raw.decode("utf-16-le" if is_unicode else "cp1252", errors="replace")
+
+    return target_path.rstrip("\x00").strip(), arguments.rstrip("\x00").strip()
+
+
+def _resolve_windows_path(drive_c: Path, win_path: str) -> Path | None:
+    """Resolve a `C:\\...` Windows path inside `drive_c`, matching case-insensitively if needed."""
+    cleaned = win_path.strip().strip('"')
+    if len(cleaned) < 3 or cleaned[1:3] not in (":\\", ":/"):
+        return None
+    if cleaned[0].lower() != "c":
+        return None
+    parts = [p for p in re.split(r"[\\/]+", cleaned[3:]) if p and p != "."]
+    if not parts:
+        return None
+
+    direct = drive_c.joinpath(*parts)
+    if direct.exists():
+        return direct.resolve()
+
+    cur = drive_c
+    for part in parts:
+        if not cur.is_dir():
+            return None
+        exact = cur / part
+        if exact.exists():
+            cur = exact
+            continue
+        lower = part.lower()
+        match = next((child for child in cur.iterdir() if child.name.lower() == lower), None)
+        if match is None:
+            return None
+        cur = match
+    return cur.resolve() if cur.exists() else None
+
+
+def discover_shortcut_launch_args(bottle_path: Path) -> dict[Path, str]:
+    """Read Windows `.lnk` shortcuts in Desktop / Start Menu and map resolved exe paths to their arguments."""
+    drive_c = bottle_path / "drive_c"
+    if not drive_c.is_dir():
+        return {}
+
+    lnk_roots: list[Path] = []
+    users_dir = drive_c / "users"
+    if users_dir.is_dir():
+        for user_dir in sorted(users_dir.iterdir()):
+            if not user_dir.is_dir():
+                continue
+            for rel in (
+                Path("Desktop"),
+                Path("AppData") / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+            ):
+                cand = user_dir / rel
+                if cand.is_dir():
+                    lnk_roots.append(cand)
+    prog_menu = drive_c / "ProgramData" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    if prog_menu.is_dir():
+        lnk_roots.append(prog_menu)
+
+    found: dict[Path, str] = {}
+    for root in lnk_roots:
+        for lnk_file in sorted(root.rglob("*")):
+            if not lnk_file.is_file() or lnk_file.suffix.lower() != ".lnk":
+                continue
+            parsed = parse_windows_lnk(lnk_file)
+            if not parsed:
+                continue
+            target_win, args = parsed
+            if not target_win or not args:
+                continue
+            resolved = _resolve_windows_path(drive_c, target_win)
+            if resolved is not None and resolved.is_file() and resolved not in found:
+                found[resolved] = args
+    return found
+
+
+def find_launch_args_for_exe(bottle_path: Path, exe_path: Path) -> str:
+    """Return command-line arguments from any Windows `.lnk` shortcut pointing to `exe_path`."""
+    try:
+        target = exe_path.resolve()
+    except OSError:
+        return ""
+    return discover_shortcut_launch_args(bottle_path).get(target, "")
+
+
 def scan_game_executables(
     bottle_path: Path,
     preferred_game_dir: Path | None = None,
@@ -369,6 +543,7 @@ def scan_game_executables(
 
     candidates: list[ExeCandidate] = []
     seen_paths: set[Path] = set()
+    shortcut_args = discover_shortcut_launch_args(bottle_path)
 
     for root in search_roots:
         for dirpath, dirnames, filenames in os.walk(root):
@@ -452,6 +627,10 @@ def scan_game_executables(
                 except ValueError:
                     display_rel = str(rel_to_root)
 
+                exe_launch_args = shortcut_args.get(real_path, "")
+                if exe_launch_args:
+                    notes.append("Shortcut args")
+
                 candidates.append(
                     ExeCandidate(
                         path=str(full_path),
@@ -459,6 +638,7 @@ def scan_game_executables(
                         size_bytes=size_bytes,
                         score=score,
                         notes=", ".join(notes),
+                        launch_args=exe_launch_args,
                     )
                 )
 

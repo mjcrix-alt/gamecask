@@ -25,6 +25,7 @@ from core.installer import (
     find_finished_install_dirs,
     estimate_install_bytes,
     find_installer,
+    find_launch_args_for_exe,
     installer_kind,
     scan_game_executables,
     scan_install_dir,
@@ -270,6 +271,7 @@ class GamePipeline:
         candidates: list[ExeCandidate],
         existing_game_id: str | None = None,
         replaces_appid: int = 0,
+        launch_args: str | None = None,
         on_progress: Callable[[InstallProgress], None] | None = None,
     ) -> InstalledGame:
         """Execute Stage 4: generate wrapper script if needed, update `shortcuts.vdf`,
@@ -300,6 +302,18 @@ class GamePipeline:
 
         wrapper_path: Path | None = None
         launch_exe = Path(analysis.launch_exe) if analysis.needs_wrapper else selected_exe
+        if launch_args is None:
+            resolved_launch_args = next(
+                (
+                    c.launch_args
+                    for c in candidates
+                    if c.launch_args and Path(c.path) in (launch_exe, selected_exe)
+                ),
+                "",
+            ) or find_launch_args_for_exe(bottle_path, launch_exe)
+        else:
+            resolved_launch_args = launch_args.strip()
+
         if analysis.needs_wrapper:
             _, neighbours = self._games_in_bottle(
                 InstalledGame(id=existing_game_id or "", bottle_path=str(bottle_path), exe_path=str(selected_exe))
@@ -313,6 +327,7 @@ class GamePipeline:
                 analysis=analysis,
                 backend=backend,
                 strip_overlay_preload=request.strip_overlay_preload,
+                launch_args=resolved_launch_args,
                 state_dir=self.config.state_dir,
             )
 
@@ -338,6 +353,7 @@ class GamePipeline:
                 launch_policy=request.launch_policy,
                 wrapper_script_path=wrapper_path,
                 steam_dir=steam_dir,
+                launch_args=resolved_launch_args,
             )
             appid_32, appid_64, _ = steam.upsert_non_steam_shortcut(
                 account=account,
@@ -390,6 +406,7 @@ class GamePipeline:
             bottle_path=str(bottle_path),
             install_dir=str(install_dir),
             exe_path=str(selected_exe),
+            launch_args=resolved_launch_args,
             shortcut_exe=launch_spec.exe,
             wrapper_script_path=str(wrapper_path) if wrapper_path else "",
             wrapper_applied=bool(wrapper_path),
@@ -536,6 +553,7 @@ class GamePipeline:
         game: InstalledGame,
         *,
         new_exe_path: Path | None = None,
+        launch_args: str | None = None,
         launch_policy: LaunchPolicy | None = None,
         strip_overlay_preload: bool | None = None,
         refresh_artwork: bool = False,
@@ -584,6 +602,12 @@ class GamePipeline:
         if display_mode is not None and display_mode != game.display_mode:
             game.display_mode = display_mode
             self.config.upsert_game(game)
+        exe_changed = new_exe_path is not None and str(new_exe_path) != game.exe_path
+        effective_args = (
+            launch_args
+            if launch_args is not None
+            else (None if exe_changed or not game.launch_args else game.launch_args)
+        )
         updated = self.finalize_steam_integration(
             request=req,
             bottle_name=game.bottle_name,
@@ -593,6 +617,7 @@ class GamePipeline:
             candidates=candidates,
             existing_game_id=game.id,
             replaces_appid=game.appid_32,
+            launch_args=effective_args,
         )
 
         # Clean up stale wrapper or artwork if AppID changed

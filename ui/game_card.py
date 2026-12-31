@@ -206,6 +206,11 @@ class ReconfigureGameDialog(Adw.Dialog):
         browse_row.add_suffix(browse_btn)
         exe_group.add(browse_row)
 
+        self.args_entry = Adw.EntryRow()
+        self.args_entry.set_title("Launch Arguments")
+        self.args_entry.set_text(self.game.launch_args)
+        exe_group.add(self.args_entry)
+
         self.exe_combo.connect("notify::selected", self._on_combo_changed)
 
         # Steam Input & Keep-Alive Wrapper group
@@ -273,8 +278,11 @@ class ReconfigureGameDialog(Adw.Dialog):
     def _on_combo_changed(self, *_args: object) -> None:
         idx = self.exe_combo.get_selected()
         if 0 <= idx < len(self._candidates):
-            self._custom_exe_path = Path(self._candidates[idx].path)
+            cand = self._candidates[idx]
+            self._custom_exe_path = Path(cand.path)
             self._browse_row.set_subtitle(GLib.markup_escape_text(str(self._custom_exe_path)))
+            if cand.launch_args:
+                self.args_entry.set_text(cand.launch_args)
 
     def _on_browse_exe(self, *_args: object) -> None:
         dialog = Gtk.FileDialog()
@@ -310,6 +318,7 @@ class ReconfigureGameDialog(Adw.Dialog):
         strip_overlay = self.strip_overlay_switch.get_active()
         refresh_art = self.refresh_art_switch.get_active()
         target_exe = self._custom_exe_path
+        launch_args = self.args_entry.get_text().strip()
         replace_own = self.replace_switch.get_active()
         display_mode = DISPLAY_MODE_OPTIONS[self.display_combo.get_selected()][0]
 
@@ -325,6 +334,7 @@ class ReconfigureGameDialog(Adw.Dialog):
             lambda: self.pipeline.reconfigure_game(
                 self.game,
                 new_exe_path=target_exe,
+                launch_args=launch_args,
                 launch_policy=policy,
                 strip_overlay_preload=strip_overlay,
                 refresh_artwork=refresh_art,
