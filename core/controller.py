@@ -11,7 +11,8 @@ Installs the template into `~/.local/share/Steam/controller_base/templates/` AND
 it for the Non-Steam shortcut across:
   1. `Steam/steamapps/common/Steam Controller Configs/<steam_id>/config/<app_key>/`
      (Non-Steam games in modern Steam resolve per-game layouts by lowercase `AppName` key as
-     well as `<appid_32>`!)
+     well as `<appid_32>`!) A controller with its own `configset_<serial>.vdf` reads
+     `<app_key>/<serial>.vdf` instead of the shared `controller_*.vdf` files.
   2. `configset_controller_neptune.vdf`, `configset_controller_triton.vdf`,
      `configset_controller_xboxone.vdf`, and `configset_controller_generic.vdf`
   3. `userdata/<steam_id>/config/localconfig.vdf` (`UseSteamControllerConfig = "1"` + template)
@@ -20,6 +21,7 @@ it for the Non-Steam shortcut across:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import glob
 from pathlib import Path
 import re
 import shutil
@@ -77,6 +79,22 @@ def sanitize_steam_controller_app_key(app_name: str) -> str:
     # Steam lowercases AppName and strips path separators
     cleaned = app_name.strip().lower().replace("/", "").replace("\\", "")
     return cleaned or "nonsteamgame"
+
+
+def controller_type_for_serial(cfg_root: Path, serial: str) -> str | None:
+    """The Steam Input type of the controller with this serial number, or None if unknown.
+
+    Taken from a layout Steam has saved for that controller. Without one, only the Steam
+    Controller is recognised, by its serial number.
+    """
+    for layout in sorted(cfg_root.glob(f"*/{glob.escape(serial)}.vdf")):
+        try:
+            text = layout.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if match := re.search(r'"controller_type"\s+"(controller_\w+)"', text):
+            return match.group(1)
+    return "controller_triton" if serial.startswith("FXA") else None
 
 
 def _dpad(prefix: str, *, upper: bool) -> dict[str, str]:
@@ -333,6 +351,16 @@ class SteamControllerConfigurator:
             data = _read_vdf_for_update(cs_path, "controller_config")
             if data is None:
                 continue
+            if not cs_name.startswith("configset_controller_"):
+                # The entry below makes Steam load `<app_key>/<serial>.vdf` for this controller.
+                # Without that file it falls back to a layout with no back buttons.
+                serial = cs_path.stem.removeprefix("configset_")
+                layout = app_autosave_dir / f"{serial}.vdf"
+                controller_type = controller_type_for_serial(cfg_root, serial)
+                if controller_type and not layout.exists():  # Keep a layout the user has changed
+                    atomic_write_text(layout, build_gamepad_paddles_vdf(
+                        controller_type=controller_type, autosave_url=f"autosave://{layout}",
+                    ))
             create_bak_backup(cs_path)
             root_block = data.setdefault("controller_config", {})
             # Register both lowercase AppName key (Steam's canonical Non-Steam key) and numeric AppID

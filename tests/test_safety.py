@@ -14,7 +14,7 @@ from unittest import mock
 
 from core.bottles import BottlesBackendInfo, BottlesError, BottlesManager
 from core.config import ConfigManager
-from core.controller import SteamControllerConfigurator
+from core.controller import REAR_PADDLE_BINDINGS, SteamControllerConfigurator
 from core.installer import InstallerError, RepackInstaller
 from core.launch_wrapper import generate_steam_launch_wrapper
 from core.models import InstalledGame, InstallRequest, WrapperAnalysis
@@ -57,6 +57,34 @@ class SafetyTests(unittest.TestCase):
             )
             self.assertEqual(lc.read_bytes(), content)
             self.assertIsNone(result.updated_localconfig)
+
+    def test_controller_with_its_own_configset_gets_a_layout(self) -> None:
+        ctrl = SteamControllerConfigurator(self.tmp / "steam")
+        root = ctrl.controller_configs_root("1")
+        (root / "older game").mkdir(parents=True)
+        for serial in ("FXA123", "DSabc", "unknown"):
+            (root / f"configset_{serial}.vdf").write_text('"controller_config"\n{\n}\n')
+        (root / "older game" / "DSabc.vdf").write_text(
+            '"controller_mappings"\n{\n\t"controller_type"\t\t"controller_ps5"\n}\n'
+        )
+
+        def assign() -> None:
+            ctrl.assign_layout_to_shortcut(
+                steam_user_id="1", app_name="New Game", appid_32=5, localconfig_path=self.tmp / "localconfig.vdf"
+            )
+
+        assign()
+        steam_controller = root / "new game" / "FXA123.vdf"
+        for path, kind in ((steam_controller, "controller_triton"), (root / "new game" / "DSabc.vdf", "controller_ps5")):
+            text = path.read_text()
+            self.assertIn(f'"controller_type"\t\t"{kind}"', text)
+            for button, binding in REAR_PADDLE_BINDINGS.items():
+                self.assertRegex(text, rf'"{button}"[^"]*"activators"[^"]*"Full_Press"[^"]*"bindings"[^"]*"binding"\s+"{binding}, , "')
+        self.assertFalse((root / "new game" / "unknown.vdf").exists())
+
+        steam_controller.write_text("changed by the user")
+        assign()
+        self.assertEqual(steam_controller.read_text(), "changed by the user")
 
     def test_follow_up_shortcut_write_keeps_original_backup(self) -> None:
         account = SteamAccount("1", "", self.tmp / "userdata")
