@@ -17,7 +17,7 @@ from core.config import ConfigManager
 from core.controller import REAR_PADDLE_BINDINGS, SteamControllerConfigurator
 from core.installer import InstallerError, RepackInstaller
 from core.launch_wrapper import generate_steam_launch_wrapper
-from core.models import InstalledGame, InstallRequest, WrapperAnalysis
+from core.models import InstalledGame, InstallRequest, LaunchPolicy, WrapperAnalysis
 from core.pipeline import GamePipeline
 from core.steam import ShortcutLaunchSpec, SteamAccount, SteamManager, compute_non_steam_appids
 
@@ -85,6 +85,49 @@ class SafetyTests(unittest.TestCase):
         steam_controller.write_text("changed by the user")
         assign()
         self.assertEqual(steam_controller.read_text(), "changed by the user")
+
+    def test_shortcut_does_not_start_in_the_games_folder(self) -> None:
+        # Steam would read a steam_appid.txt there and track the game as that app instead
+        bottle = self.bottle("G")
+        exe = bottle / "drive_c" / "Games" / "My Game" / "game.exe"
+        exe.parent.mkdir(parents=True)
+        (exe.parent / "steam_appid.txt").write_text("480")
+        backend = BottlesBackendInfo("native", ("/usr/bin/bottles-cli",), self.root, self.tmp)
+        steam = SteamManager()
+        for policy in LaunchPolicy:
+            with mock.patch("core.steam.shutil.which", return_value="/usr/bin/umu-run"):
+                spec = steam.build_shortcut_launch_spec(
+                    app_name="G", bottle_name="G", bottle_path=bottle, game_exe=exe, backend=backend,
+                    launch_policy=policy, steam_dir=self.tmp,
+                )
+            self.assertEqual(spec.start_dir, f'"{bottle}/"')
+            self.assertEqual(
+                spec.launch_options.startswith(f"env -C '{exe.parent}' "), policy == LaunchPolicy.UMU_PROTON
+            )
+
+    def test_old_shortcuts_are_moved_out_of_the_games_folder(self) -> None:
+        account = SteamAccount("1", "", self.tmp / "userdata")
+        steam = SteamManager()
+        games = []
+        for name, options in (("Cli", "run -b x"), ("Umu", "WINEPREFIX=x %command%"), ("Custom", ""), ("Other", "")):
+            exe = self.root / name / "drive_c" / "game.exe"
+            start = "/my/own/" if name == "Custom" else f"{exe.parent}/"
+            spec = ShortcutLaunchSpec(name, f'"{start}"', options, *compute_non_steam_appids(name, name))
+            steam.upsert_non_steam_shortcut(account=account, app_name=name, launch_spec=spec)
+            if name != "Other":  # Not GameCask's
+                games.append(InstalledGame(
+                    title=name, bottle_path=str(self.root / name), exe_path=str(exe), appid_32=spec.appid_32
+                ))
+        before = {s["AppName"]: s for s in steam.load_shortcuts(account.shortcuts_vdf_path).values()}
+        self.assertTrue(steam.fix_start_dirs(account, games))
+        after = {s["AppName"]: s for s in steam.load_shortcuts(account.shortcuts_vdf_path).values()}
+        for name in ("Cli", "Umu"):
+            self.assertEqual(after[name]["StartDir"], f'"{self.root / name}/"')
+            self.assertEqual(after[name]["appid"], before[name]["appid"])
+        self.assertEqual(after["Cli"]["LaunchOptions"], "run -b x")
+        self.assertEqual(after["Umu"]["LaunchOptions"], f"env -C {self.root}/Umu/drive_c WINEPREFIX=x %command%")
+        self.assertEqual((after["Custom"], after["Other"]), (before["Custom"], before["Other"]))
+        self.assertFalse(steam.fix_start_dirs(account, games))
 
     def test_follow_up_shortcut_write_keeps_original_backup(self) -> None:
         account = SteamAccount("1", "", self.tmp / "userdata")

@@ -60,6 +60,11 @@ class MainWindow(Adw.ApplicationWindow):
         run_async(self.pipeline.list_drives, lambda _drives, _error: None)
         # A game installed on another PC, or before the monitor changed, gets this monitor's settings
         run_async(self.pipeline.match_display_for_all_games, lambda _results, _error: None)
+        # Shortcuts made by older versions could stop Steam from seeing that the game is running
+        run_async(
+            lambda: self.pipeline.make_steam_manager().fix_all_start_dirs(self.config.games),
+            lambda _done, _error: None,
+        )
         for warning in config.load_warnings:
             self._toast(warning, timeout=0)
 

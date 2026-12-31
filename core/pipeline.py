@@ -328,6 +328,7 @@ class GamePipeline:
         art = ArtworkBundle()
         controller_template = ""
         with self._steam_closed():
+            steam.fix_start_dirs(account, self.config.games)
             launch_spec = steam.build_shortcut_launch_spec(
                 app_name=request.game_title,
                 bottle_name=bottle_name,

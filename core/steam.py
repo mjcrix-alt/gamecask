@@ -14,7 +14,7 @@ from typing import Any
 import zlib
 
 from core.bottles import BottlesBackendInfo
-from core.models import LaunchPolicy
+from core.models import InstalledGame, LaunchPolicy
 from core.vdf_compat import (
     atomic_write_bytes,
     binary_dumps,
@@ -241,9 +241,14 @@ class SteamManager:
         wrapper_script_path: Path | None = None,
         steam_dir: Path | None = None,
     ) -> ShortcutLaunchSpec:
-        """Build clean `Exe`, `StartDir`, and `LaunchOptions` for `shortcuts.vdf`."""
-        exe_parent = str(game_exe.parent) + "/"
-        quoted_start_dir = f'"{exe_parent}"'
+        """Build clean `Exe`, `StartDir`, and `LaunchOptions` for `shortcuts.vdf`.
+
+        `StartDir` is the Bottle, never the game's folder. Steam reads `steam_appid.txt` in
+        `StartDir`, and many games ship one: Steam then tracks the game as that app, so the
+        shortcut never shows as running. Bottles and the launch script go to the game's folder
+        themselves; for umu and Proton, `env -C` does it.
+        """
+        go_to_game = f"env -C {shlex.quote(str(game_exe.parent))} "
 
         shortcut_exe = launch_options = ""
         if wrapper_script_path is not None:
@@ -255,13 +260,13 @@ class SteamManager:
             if umu_bin:
                 shortcut_exe = f'"{umu_bin}"'
                 launch_options = (
-                    f'WINEPREFIX={shlex.quote(str(bottle_path))} GAMEID=umu-default '
+                    f'{go_to_game}WINEPREFIX={shlex.quote(str(bottle_path))} GAMEID=umu-default '
                     f'%command% {shlex.quote(str(game_exe))}'
                 )
             elif proton_bin:
                 shortcut_exe = f'"{proton_bin}"'
                 launch_options = (
-                    f'STEAM_COMPAT_CLIENT_INSTALL_PATH={shlex.quote(str(root))} '
+                    f'{go_to_game}STEAM_COMPAT_CLIENT_INSTALL_PATH={shlex.quote(str(root))} '
                     f'STEAM_COMPAT_DATA_PATH={shlex.quote(str(bottle_path))} '
                     f'WINEPREFIX={shlex.quote(str(bottle_path))} '
                     f'%command% run {shlex.quote(str(game_exe))}'
@@ -274,7 +279,7 @@ class SteamManager:
         appid_32, appid_64 = compute_non_steam_appids(shortcut_exe, app_name)
         return ShortcutLaunchSpec(
             exe=shortcut_exe,
-            start_dir=quoted_start_dir,
+            start_dir=f'"{bottle_path}/"',
             launch_options=launch_options,
             appid_32=appid_32,
             appid_64=appid_64,
@@ -402,6 +407,38 @@ class SteamManager:
             create_bak_backup(account.shortcuts_vdf_path)
             atomic_write_bytes(account.shortcuts_vdf_path, binary_dumps({"shortcuts": shortcuts}))
         return changed
+
+    def fix_start_dirs(self, account: SteamAccount, games: list[InstalledGame]) -> bool:
+        """Move `StartDir` out of the game's folder in shortcuts made by older versions (see
+        `build_shortcut_launch_spec`). One the user has changed is left alone. Steam must be
+        closed. Returns whether anything changed.
+        """
+        shortcuts = self.load_shortcuts(account.shortcuts_vdf_path)
+        by_appid = {game.appid_32: game for game in games if game.appid_32 and game.exe_path and game.bottle_path}
+        changed = False
+        for item in shortcuts.values():
+            game = by_appid.get(to_unsigned_uint32(item.get("appid", 0)))
+            if game is None:
+                continue
+            folder = str(Path(game.exe_path).parent)
+            if str(item.get("StartDir", "")).strip('"').rstrip("/") != folder:
+                continue
+            options = str(item.get("LaunchOptions", "") or "")
+            if "WINEPREFIX=" in options:  # umu or Proton, which start the game in the current folder
+                item["LaunchOptions"] = f"env -C {shlex.quote(folder)} {options}"
+            item["StartDir"] = f'"{game.bottle_path}/"'
+            changed = True
+        if changed:
+            create_bak_backup(account.shortcuts_vdf_path)
+            atomic_write_bytes(account.shortcuts_vdf_path, binary_dumps({"shortcuts": shortcuts}))
+        return changed
+
+    def fix_all_start_dirs(self, games: list[InstalledGame]) -> None:
+        """`fix_start_dirs` for each Steam account. Does nothing while Steam is open."""
+        if not games or self.is_steam_running():
+            return
+        for account in self.list_accounts(self.detect_steam_dir()):
+            self.fix_start_dirs(account, games)
 
     def remove_non_steam_shortcut(
         self,
